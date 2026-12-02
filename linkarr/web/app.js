@@ -710,6 +710,7 @@
 
   function targetLine(j) {
     if (!j.library || j.show_unknown) return "";
+    if (j.library.aside) return `<div class="path">${esc(j.library.path)}/<b>${esc(j.folder_name)}</b>/ <span class="tag">kept as-is, not renamed or added to Plex</span></div>`;
     const folder = ["exact", "confirmed"].includes(j.match_state) ? j.match_folder : j.folder_name;
     const note = j.match_state === "exact" || j.match_state === "confirmed" ? ' <span class="tag ok">already in your library</span>' : "";
     return `<div class="path">${esc(j.library.path)}/<b>${esc(folder)}</b>${j.kind === "series" ? "/" + esc(seasonsOf(j)) : ""}${note}</div>`;
@@ -1370,8 +1371,10 @@
     const h = state.history.find((x) => String(x.id) === id) || {};
     const ov = state.overview || (state.overview = await api("GET", "/api/overview"));
     const kind = h.kind || "movie";
-    const libs = ov.libraries.filter((l) => l.kind === kind);
     const now = h.where || "";
+    // Something kept aside can go to any library, and anything can be put aside.
+    const fromAside = ov.libraries.some((l) => l.aside && now.includes("/" + l.path + "/"));
+    const libs = ov.libraries.filter((l) => fromAside || l.aside || l.kind === kind);
     const cur = libs.find((l) => now.includes("/" + l.path + "/")) || libs[0];
     box.innerHTML = `<div class="card stack refile"><div class="muted small">Now in <span class="mono">${esc(now)}</span></div>
       <div class="grid2"><label class="f"><span>Library</span><select id="rf-lib-${id}">${libs.map((l) => `<option value="${l.id}"${cur && l.id === cur.id ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select></label>
@@ -1594,6 +1597,17 @@
 
   function libRow(l, i, n) {
     const id = l.id;
+    if (l.aside) {
+      // Keep aside: downloads land as-is, no type, no Plex section, no documentary switch.
+      return `<div class="lib-row" data-lib-row="${id}">
+      <input type="text" data-k="name" value="${esc(l.name)}" placeholder="Keep aside">
+      <span class="small muted" title="Downloads land as-is: no renaming, no TMDB, no Plex">As-is</span><input type="hidden" data-k="kind" value="movie">
+      <input type="text" data-k="path" value="${esc(l.path)}" placeholder="_Linkarr Hold">
+      <span class="small muted">Not in Plex</span><input type="hidden" data-k="plex_section" value="">
+      <div class="row" style="flex-wrap:nowrap"><button class="btn sm" data-action="save-lib" data-id="${id}">Save</button>
+        <button class="btn sm ghost" data-action="move-lib" data-id="${id}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Up">↑</button>
+        <button class="btn sm ghost" data-action="move-lib" data-id="${id}" data-dir="1" ${i === n - 1 ? "disabled" : ""} aria-label="Down">↓</button></div></div>`;
+    }
     return `<div class="lib-row" data-lib-row="${id}">
       <input type="text" data-k="name" value="${esc(l.name)}" placeholder="Movies">
       <select data-k="kind"><option value="movie"${l.kind === "movie" ? " selected" : ""}>Movies</option><option value="series"${l.kind === "series" ? " selected" : ""}>Shows</option></select>

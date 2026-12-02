@@ -67,9 +67,42 @@ def work_dir(ctx: Ctx) -> Path:
     return ctx.cfg.media_dir / prefs.get(ctx.db, "work_dir")
 
 
+ASIDE_NAME, ASIDE_PATH = "Keep aside", "_Linkarr Hold"
+
+
+def is_aside(lib: dict | None) -> bool:
+    return bool(lib and lib.get("aside"))
+
+
+def aside_library(db: Database, create: bool = True) -> dict | None:
+    """The Keep aside library: downloads land as-is in their own folder, with no rename,
+    no TMDB match, no Plex scan and no subtitles. It's made once, the first time it's needed.
+    The underscore puts the folder at the top of the media share."""
+    r = db.one("SELECT * FROM libraries WHERE aside = 1 ORDER BY id")
+    if r or not create:
+        return dict(r) if r else None
+    pos = (db.one("SELECT max(position) AS p FROM libraries")["p"] or 0) + 1
+    lib_id = db.run("INSERT INTO libraries (name, kind, path, documentary, plex_section, position, aside, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?)", (ASIDE_NAME, "movie", ASIDE_PATH, 0, "", pos, 1, now())).lastrowid
+    return library(db, lib_id)
+
+
+def _aside_name(name: str) -> str:
+    """A one-file link keeps its name without the extension, so 'Extras.mkv' lands in 'Extras/'."""
+    return re.sub(r"\.(mkv|mp4|m4v|avi|mov|ts|wmv|zip|rar|7z|tar|gz|pdf|iso)$", "", name.strip(), flags=re.I) or name
+
+
+def ensure_aside(db: Database) -> None:
+    """Once you have a library, Keep aside is there too (it's never the only one)."""
+    if db.one("SELECT 1 FROM libraries WHERE aside = 0") and not aside_library(db, create=False):
+        aside_library(db)
+
+
 def save_library(ctx: Ctx, data: dict, lib_id: int | None = None) -> dict:
     name = (data.get("name") or "").strip()[:60]
     kind = data.get("kind")
+    if lib_id and is_aside(library(ctx.db, lib_id)):
+        kind = "movie"  # Keep aside has no type of its own; only its name and folder change
     path = (data.get("path") or "").strip().strip("/")
     if not name or kind not in ("movie", "series") or not path:
         raise JobError("A library needs a name, a type and a folder.")
@@ -90,7 +123,7 @@ def save_library(ctx: Ctx, data: dict, lib_id: int | None = None) -> dict:
 
 
 def pick_library(db: Database, kind: str, documentary: bool) -> dict | None:
-    libs = [lib for lib in libraries(db) if lib["kind"] == kind]
+    libs = [lib for lib in libraries(db) if lib["kind"] == kind and not lib["aside"]]
     if documentary:
         docs = [lib for lib in libs if lib["documentary"]]
         if docs:
@@ -288,6 +321,8 @@ def how_sure(info: dict, best: dict, hits: list[dict]) -> tuple[bool, str]:
 def can_auto_start(ctx: Ctx, job_id: int) -> bool:
     """Sure of the title, has a library, and nothing to ask (no close match, not already owned)."""
     job = ctx.db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    if job and is_aside(library(ctx.db, job["library_id"])):
+        return not job["note"]  # nothing to match for a kept-aside link
     return bool(job and job["library_id"] and job["tmdb_id"] and not job["note"] and not open_question(dict(job)))
 
 
@@ -306,6 +341,13 @@ def refresh_target(ctx: Ctx, job_id: int, keep_folder: bool = False) -> None:
     """Works out the folder name, looks for the title already in the library, and flags a clash."""
     job = dict(ctx.db.one("SELECT * FROM jobs WHERE id = ?", (job_id,)))
     lib = library(ctx.db, job["library_id"])
+    if is_aside(lib):
+        # Kept as-is: the folder is the link's own name, nothing to match or compare.
+        folder = job["folder_name"] if keep_folder and job["folder_name"] else (
+            naming.safe(_aside_name(_first_link_name(ctx.db, job_id) or job["title"])))
+        ctx.db.run("UPDATE jobs SET folder_name=?, match_folder='', match_score=0, match_state='none', conflict='', "
+                   "quality='', show_unknown=0, recheck=0, updated_at=? WHERE id=?", (folder, now(), job_id))
+        return
     pattern = prefs.get(ctx.db, "movie_pattern" if job["kind"] == "movie" else "show_pattern")
     folder = job["folder_name"] if keep_folder and job["folder_name"] else (
         naming.movie_folder(job["title"], job["year"], pattern) if job["kind"] == "movie"
@@ -451,6 +493,14 @@ async def add_link(ctx: Ctx, url: str, job_id: int | None = None, kind_hint: str
             raise JobError("That job is gone.")
         if job["status"] == "needs_captcha":
             raise JobError("Finish the captcha first, then paste the MEGA link in the captcha box.")
+    elif kind_hint == "aside":
+        lib = aside_library(ctx.db)
+        warn = preview_warning(pv, flist)
+        job_id = ctx.db.run(
+            "INSERT INTO jobs (kind, title, library_id, status, source, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("movie", pv.name, lib["id"], "draft", "link", warn or "", t, t)).lastrowid
+        guess = {"title": pv.name}
+        new_job = True
     else:
         guess = await identify(ctx, pv.name, flist, kind_hint, hint)
         warn = preview_warning(pv, flist)
@@ -474,7 +524,7 @@ async def add_link(ctx: Ctx, url: str, job_id: int | None = None, kind_hint: str
     ctx.db.run("UPDATE jobs SET status='queued', finished_at=NULL, error='', updated_at=? "
                "WHERE id=? AND status NOT IN ('draft','moving','needs_answer')", (t, job_id))
     refresh_target(ctx, job_id, keep_folder=True)
-    if new_job and (guess.get("show_unknown") or show_key(pv.name)):
+    if new_job and kind_hint != "aside" and (guess.get("show_unknown") or show_key(pv.name)):
         # A remembered 'Season N - …' show only fills in a link nobody could name. A link whose files or
         # post said which show it is never gets swapped for the remembered one.
         use_remembered(ctx, job_id, pv.name)
@@ -556,6 +606,8 @@ async def update_job(ctx: Ctx, job_id: int, data: dict) -> dict:
         if lib is None:
             raise JobError("Pick a library.")
         sets["kind"] = lib["kind"]
+        if is_aside(lib):
+            sets["note"] = ""  # nothing is matched, so a doubt about the title doesn't matter
     if {"tmdb_id", "title", "year"} & set(sets):
         sets["note"] = ""
         sets["recheck"] = 0  # you've corrected it yourself
@@ -785,12 +837,18 @@ def refile(ctx: Ctx, hid: int, lib_id: int, folder: str) -> dict:
     lib = library(ctx.db, lib_id)
     if lib is None:
         raise JobError("Pick a library.")
-    if lib["kind"] != kind:
+    old_lib = library(ctx.db, job["library_id"]) if job else None
+    # Keep aside takes anything, and anything kept aside can go to any library (as-is, no renaming).
+    loose = is_aside(lib) or is_aside(old_lib)
+    if lib["kind"] != kind and not loose:
         raise JobError(f"That's a {'TV' if kind == 'series' else 'movie'} download; pick a {'TV' if kind == 'series' else 'movie'} library.")
     folder = naming.safe(folder or "")
     if not folder or folder in (".", ".."):
         raise JobError("Type a folder name.")
-    old_base = files.filed_base(moves, kind)
+    if is_aside(old_lib) and job["folder_name"]:
+        old_base = lib_dir(ctx.cfg, old_lib) / job["folder_name"]
+    else:
+        old_base = files.filed_base(moves, kind)
     new_base = lib_dir(ctx.cfg, lib) / folder
     if new_base == old_base:
         raise JobError("It's already in that folder.")
@@ -805,7 +863,9 @@ def refile(ctx: Ctx, hid: int, lib_id: int, folder: str) -> dict:
     if job:
         ctx.db.run("UPDATE jobs SET library_id=?, folder_name=?, match_folder='', match_state='new', updated_at=? WHERE id=?",
                    (lib["id"], folder, now(), job["id"]))
-        if kind == "series" and job["tmdb_id"]:
+        if loose and not is_aside(lib):
+            ctx.db.run("UPDATE jobs SET kind=? WHERE id=?", (lib["kind"], job["id"]))
+        if kind == "series" and job["tmdb_id"] and not loose:
             ctx.db.run("UPDATE shows SET folder=?, library_id=?, checked_at=0 WHERE tmdb_id=?", (folder, lib["id"], job["tmdb_id"]))
     ctx.db.audit("refile", f"history {hid} to {lib['name']}/{folder}")
     old_lib = next((x for x in libraries(ctx.db) if old_base.parent == lib_dir(ctx.cfg, x)), None)
@@ -1234,7 +1294,7 @@ async def search_library(ctx: Ctx, query: str, tmdb_id: int | None = None) -> li
     q = query.strip()
     if not q:
         return []
-    libs = libraries(ctx.db)
+    libs = [lib for lib in libraries(ctx.db) if not lib["aside"]]
     folders = {lib["id"]: files.list_folders(lib_dir(ctx.cfg, lib)) for lib in libs}
     # Folders already known to be a particular title (Series Tracker, Plex), so "Dexter (2006)" isn't shown as
     # a maybe for "Dexter: New Blood".

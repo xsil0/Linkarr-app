@@ -36,10 +36,15 @@ COMMANDS = [
     ("startall", "Start everything waiting"),
     ("missing", "Episodes you don't have"),
     ("monitor", "Monitor a folder link for new episodes"),
+    ("aside", "Download as-is to _Linkarr Hold"),
     ("roundup", "This week's roundup"),
     ("clear", "Clear this chat now"),
     ("help", "What I can do"),
 ]
+
+
+# '/aside LINK', 'aside LINK' or 'keep aside LINK' at the start of a message
+ASIDE_WORDS = re.compile(r"^\s*(?:/aside(?:@\w+)?|keep\s+aside|aside)\b[\s:,-]*", re.I)
 
 
 def gb(n: int) -> str:
@@ -171,9 +176,14 @@ class Telegram:
         icon = "🎬" if job["kind"] == "movie" else "📺"
         title = f"{job['title']} ({job['year']})" if job.get("year") else job["title"]
         lib = job.get("library") or {}
-        lines = [f"{icon} <b>{e(title)}</b>", f"{'Movie' if job['kind'] == 'movie' else 'Series'} · {gb(job['size'])} · "
+        aside = bool(lib.get("aside"))
+        kind = "Kept as-is" if aside else "Movie" if job["kind"] == "movie" else "Series"
+        lines = [f"{'📦' if aside else icon} <b>{e(title)}</b>", f"{kind} · {gb(job['size'])} · "
                  f"{len(job['links'])} link{'s' if len(job['links']) != 1 else ''}"]
-        if lib:
+        if aside:
+            lines.append(f"Folder: {e(lib['path'])}/{e(job['folder_name'])}")
+            lines.append("Not renamed or added to Plex.")
+        elif lib:
             lines.append(f"Library: <b>{e(lib['name'])}</b>")
             folder = job["match_folder"] if job["match_state"] in ("exact", "confirmed") else job["folder_name"]
             lines.append(f"Folder: {e(folder)}")
@@ -194,9 +204,11 @@ class Telegram:
         lines.append(f"\nStatus: {job['status'].replace('_', ' ')}")
         jid = job["id"]
         rows = []
-        libs = [x for x in jobs.libraries(self.ctx.db)]
+        jobs.ensure_aside(self.ctx.db)
+        libs = jobs.libraries(self.ctx.db)
         if job["status"] in ("draft", "queued", "downloading", "waiting", "needs_answer") and libs:
-            rows += [[("✓ " + x["name"] if lib and x["id"] == lib["id"] else x["name"], f"lib:{jid}:{x['id']}") for x in libs[i:i + 2]]
+            rows += [[("✓ " + x["name"] if lib and x["id"] == lib["id"] else ("📦 " if x["aside"] else "") + x["name"], f"lib:{jid}:{x['id']}")
+                      for x in libs[i:i + 2]]
                      for i in range(0, len(libs), 2)]
         if job.get("recheck"):
             rows.append([("✓ Looks right, file it", f"ok:{jid}")])
@@ -362,6 +374,9 @@ class Telegram:
         if command in ("/monitor", "/watch"):  # /watch still works, from 0.7.0
             await self.on_watch(chat, text)
             return
+        if command == "/aside" or ASIDE_WORDS.match(text):
+            await self.on_aside(chat, text)
+            return
         hosts = prefs.captcha_hosts(self.ctx.db)
         text = post.unescape(text)
         links = find_links(text)
@@ -384,6 +399,25 @@ class Telegram:
         for url in links:
             try:
                 job = await jobs.add_link(self.ctx, url)
+            except jobs.JobError as e:
+                await self.send(chat, f"⚠️ {html.escape(str(e))}")
+                continue
+            text_, rows = self.job_card(job)
+            await self.send(chat, text_, rows, job["id"])
+
+    async def on_aside(self, chat: str, text: str) -> None:
+        """/aside LINK (or 'aside LINK', 'keep aside LINK'): downloads as-is to the Keep aside folder,
+        no renaming, no TMDB and no Plex. Base64 codes work here too."""
+        text = post.unescape(ASIDE_WORDS.sub("", text, count=1))
+        links = find_links(text) or decode.unwrap(text, hosts=prefs.captcha_hosts(self.ctx.db))["links"]
+        if not links:
+            lib = jobs.aside_library(self.ctx.db)
+            await self.send(chat, f"📦 Send /aside with a MEGA link.\nIt downloads as-is to {html.escape(lib['path'])}, "
+                                  "and stays there until you move it.")
+            return
+        for url in links:
+            try:
+                job = await jobs.add_link(self.ctx, url, kind_hint="aside")
             except jobs.JobError as e:
                 await self.send(chat, f"⚠️ {html.escape(str(e))}")
                 continue

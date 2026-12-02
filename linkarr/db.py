@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS libraries (
   documentary INTEGER NOT NULL DEFAULT 0,
   plex_section TEXT NOT NULL DEFAULT '',
   position INTEGER NOT NULL DEFAULT 0,
+  aside INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -250,6 +251,9 @@ class Database:
             self.conn.execute("ALTER TABLE jobs ADD COLUMN reminded_at INTEGER NOT NULL DEFAULT 0")
         if "show_unknown" not in cols:  # 0.9.0: links with no show name ('Season 200 - …') wait for Match to show
             self.conn.execute("ALTER TABLE jobs ADD COLUMN show_unknown INTEGER NOT NULL DEFAULT 0")
+        if "aside" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(libraries)")}:
+            # 1.3.0: Keep aside, a library that downloads as-is (no rename, no Plex)
+            self.conn.execute("ALTER TABLE libraries ADD COLUMN aside INTEGER NOT NULL DEFAULT 0")
         if "hidden" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(links)")}:
             self.conn.execute("ALTER TABLE links ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
         show_cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(shows)")}

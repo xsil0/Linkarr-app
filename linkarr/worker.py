@@ -464,6 +464,11 @@ class Worker:
                     ("downloading" if still else "done", None if still else now(), now(), job["id"]))
         resolve_alerts(self.db, job_id=job["id"])
         log.info("Moved %s", summary)
+        if jobs.is_aside(jobs.library(self.db, job["library_id"])):
+            # Kept aside: as-is, so no show tracking, no Plex check and no subtitles.
+            if self.ctx.notify:
+                await self.ctx.notify.job_done(job["id"], n_files, str(target), record.get("skipped", []), record.get("upgraded", []))
+            return
         if job["kind"] == "series" and job["tmdb_id"]:
             self.db.run("INSERT INTO shows (tmdb_id, name, folder, library_id, poster) VALUES (?,?,?,?,?) "
                         "ON CONFLICT(tmdb_id) DO UPDATE SET folder=excluded.folder, library_id=excluded.library_id, checked_at=0, "
@@ -517,6 +522,8 @@ class Worker:
         Anything marked "Not in Plex yet" that Plex has since picked up flips to "In Plex"."""
         index = {}
         for lib in jobs.libraries(self.db):
+            if lib["aside"]:
+                continue
             index[lib["id"]] = await self._plex_items(lib)
         for job in self.db.query("SELECT * FROM jobs WHERE plex='missing'"):
             items = index.get(job["library_id"])
@@ -708,7 +715,11 @@ class Worker:
         media_root = self.ctx.cfg.media_dir
         choice = job["conflict_choice"]
         record = {"moves": [], "recycled": [], "created_dirs": []}
-        if job["kind"] == "movie":
+        if lib["aside"]:
+            staged = [(f, Path(x["staging"])) for x in ready for f in files.walk_files(Path(x["staging"]))]
+            plan = files.plan_asis(staged, target)
+            choice = ""  # never replaces: a name already there gets ' (2)'
+        elif job["kind"] == "movie":
             staged = [(f, Path(x["staging"])) for x in ready for f in files.walk_files(Path(x["staging"]))]
             if choice == "replace":
                 files.recycle_old_videos(target, media_root, job["id"], record)
@@ -864,6 +875,8 @@ class Worker:
             "SELECT library_id, folder FROM folder_posters WHERE poster != '' OR tried_at > ?", (month,))}
         out = []
         for lib in jobs.libraries(self.db):
+            if lib["aside"]:
+                continue  # no posters for kept-aside folders
             try:
                 base = jobs.lib_dir(self.ctx.cfg, lib)
             except jobs.JobError:

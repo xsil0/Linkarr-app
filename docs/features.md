@@ -104,6 +104,9 @@ handles links **you** already have, from a file host. Think of it as the import-
   History with **Undo** and **Move to…** (re-file into another folder or library, subtitles
   included). Finished downloads say where they went ("Moved 8 files to …"). Downloads resume after
   a restart.
+- **Keep aside.** Pick **📦 Keep aside** on a draft, or send the bot `/aside LINK`, and it downloads
+  as-is to `_Linkarr Hold`: no renaming, no TMDB, no Plex. It waits there until you move it, by hand
+  or with **Move to…** in History.
 - **Free space.** Before a download starts, Linkarr checks there's room for it and for unpacking it
   (about double its size), counting everything else that's downloading, on the download drive and on
   the library drive if that's a different disk. If not, it waits, says which drive is short, and tries

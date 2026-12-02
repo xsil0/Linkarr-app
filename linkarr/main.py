@@ -63,6 +63,7 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
         app.state.http = httpx.AsyncClient(timeout=20)
         stop = asyncio.Event()
         tasks = []
+        jobs.ensure_aside(db)
         if not auth.has_user(db):
             log.warning("No account yet. Open Linkarr and use this setup code: %s", auth.setup_code(db))
         if cfg.worker:
@@ -241,6 +242,7 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
         recent = [jobs.job_view(db, r["id"]) for r in db.query(
             "SELECT id FROM jobs WHERE status = 'done' ORDER BY coalesce(finished_at, updated_at) DESC LIMIT 5")]
         speed = sum((ctx.status.get("speed") or {}).values())
+        jobs.ensure_aside(db)
         libs = jobs.libraries(db)
         counts = {}
         for lib in libs:
@@ -278,7 +280,7 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
     async def new_job(body: NewLink, request: Request):
         ctx = ctx_of(request)
         try:
-            job = await jobs.add_link(ctx, body.url, body.job_id, body.kind if body.kind in ("movie", "series") else None, body.hint)
+            job = await jobs.add_link(ctx, body.url, body.job_id, body.kind if body.kind in ("movie", "series", "aside") else None, body.hint)
         except JobError as e:
             fail(e)
         if body.archive_password and not body.job_id and not job["has_password"]:
@@ -1004,6 +1006,9 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
         for lib in libs:
             p = jobs.lib_dir(cfg, lib)
             ok = p.exists() and os.access(p, os.W_OK)
+            if lib["aside"] and not p.exists():
+                add(f"Library: {lib['name']}", media_ok, str(p) + " (made on first use)")
+                continue
             add(f"Library: {lib['name']}", ok, str(p), "" if ok else "The folder is missing or Linkarr can't write to it.")
         installed = ctx.mega.cmd.installed() if hasattr(ctx.mega, "cmd") else True
         add("MEGAcmd", installed, "installed" if installed else "not found", "" if installed else "Use the official Linkarr image.")
@@ -1124,6 +1129,9 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
         existing = {lib["path"] for lib in jobs.libraries(db)}
         added = 0
         for lib in data.get("libraries") or []:
+            if lib.get("aside"):
+                jobs.aside_library(db)  # made the usual way, so it stays the one Keep aside library
+                continue
             if lib.get("path") not in existing:
                 try:
                     jobs.save_library(ctx, lib)

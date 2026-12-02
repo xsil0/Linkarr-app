@@ -113,6 +113,8 @@ def _shelf(ctx) -> list[tuple[dict, str, set]]:
     from . import files, jobs
     out = []
     for lib in jobs.libraries(ctx.db):
+        if lib["aside"]:
+            continue  # kept-aside downloads aren't part of what you own
         base = jobs.lib_dir(ctx.cfg, lib)
         for f in files.list_folders(base):
             seasons = set()

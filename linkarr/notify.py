@@ -75,6 +75,16 @@ class Notifier:
         if not job:
             return
         lib = job.get("library") or {}
+        if lib.get("aside"):
+            # Kept aside: no Plex or media server refresh, it isn't in a library yet.
+            if prefs.get(self.ctx.db, "notify_done") and self.telegram.configured():
+                folder = target.rstrip("/").rsplit("/", 1)[-1]
+                lines = [f"📦 <b>{html.escape(job['title'])}</b> is kept aside",
+                         f"Folder: {html.escape(lib['path'])}/{html.escape(folder)}",
+                         f"Files: {n_files}" if n_files else "Nothing new to move.",
+                         "Move it yourself, or use Move to… in History."]
+                await self.telegram.broadcast("\n".join(lines))
+            return
         refreshed = await self.refresh_plex(lib, target) if lib and n_files and self.plex else False
         updating = (["Plex"] if refreshed else []) + (await self.refresh_servers() if n_files else [])
         if prefs.get(self.ctx.db, "notify_done") and self.telegram.configured():

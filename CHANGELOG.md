@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0
+
+### Added
+
+- **Keep aside.** For something you want from MEGA but not in Plex yet (a show's specials, a random
+  pack). It downloads as-is to `_Linkarr Hold` on the media share (the underscore sorts it first):
+  no renaming, no TMDB match, no Plex or Jellyfin scan, no subtitles, no upgrade or duplicate checks.
+  Archives are still unpacked. Each link gets its own folder, named after the link.
+  - Pick **📦 Keep aside** on any draft (app or Telegram), or send `/aside LINK` (also
+    `aside LINK` or `keep aside LINK`, Base64 codes too). Cerberus messages work the same way.
+  - It stays there until you move it by hand, or use **Move to…** in History to put it in any library.
+  - The library appears by itself once you have one other library. You can rename it or change its
+    folder in Settings → Libraries.
+
 ## 1.2.3
 
 ### Fixed

@@ -426,6 +426,16 @@ def plan_movie(staged: list[tuple[Path, Path]], target: Path, base: str, keep_su
     return out
 
 
+def plan_asis(staged: list[tuple[Path, Path]], target: Path) -> list[tuple[Path, Path]]:
+    """Keep aside: every file keeps its name and the folders it sits in. One link's own top folder is
+    dropped (target is already named after it); with several links each keeps its folder so nothing clashes."""
+    rels = [(f, f.relative_to(root)) for f, root in staged]
+    roots = {root for _f, root in staged}
+    tops = {rel.parts[0] for _f, rel in rels if len(rel.parts) > 1}
+    drop = len(roots) == 1 and len(tops) == 1 and all(len(rel.parts) > 1 for _f, rel in rels)
+    return [(f, target.joinpath(*(rel.parts[1:] if drop else rel.parts))) for f, rel in rels]
+
+
 def plan_series(staged: list[tuple[Path, Path, int | None]], show_dir: Path, show_name: str, season_pattern: str,
                 episode_pattern: str, rename_episodes: bool) -> list[tuple[Path, Path]]:
     """staged: (file, staging root, the link's season). Each video goes to Show/Season N/; with

@@ -1,2 +1,2 @@
 """Linkarr: paste a download link, get a correctly named folder in your media library."""
-__version__ = "1.3.0"
+__version__ = "1.4.0"

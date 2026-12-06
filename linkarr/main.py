@@ -357,6 +357,14 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
     async def get_match_info(job_id: int, request: Request):
         return await jobs.match_info(ctx_of(request), job_id)
 
+    @app.get("/api/jobs/{job_id}/files")
+    async def job_files(job_id: int, request: Request):
+        """The files in the job's links and the names they'll get, before anything is downloaded."""
+        try:
+            return jobs.file_preview(ctx_of(request), job_id)
+        except JobError as e:
+            fail(e, 404)
+
     @app.patch("/api/jobs/{job_id}")
     async def edit_job(job_id: int, body: dict, request: Request):
         try:
@@ -620,9 +628,17 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
 
     @app.get("/api/shows")
     async def shows(request: Request):
+        db = ctx_of(request).db
+        # Monitored links per show: by TMDB id, or by the folder the link files into.
+        mon: dict = {}
+        for w in db.query("SELECT tmdb_id, library_id, folder, status FROM watches"):
+            for key in ((w["tmdb_id"],), (w["library_id"], w["folder"])):
+                if key[0] is not None and key[-1] != "" and (key not in mon or w["status"] == "active"):
+                    mon[key] = w["status"]
         out = []
-        for r in ctx_of(request).db.query("SELECT * FROM shows WHERE watching=1 ORDER BY name"):
+        for r in db.query("SELECT * FROM shows WHERE watching=1 ORDER BY name"):
             row = dict(r)
+            row["monitored"] = mon.get((row["tmdb_id"],)) or mon.get((row["library_id"], row["folder"])) or ""
             miss = json.loads(row.pop("missing") or "null")
             row["checked"] = miss is not None
             row["missing"] = tracker.describe(miss) if miss else ""

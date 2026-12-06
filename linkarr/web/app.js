@@ -404,63 +404,117 @@
 
   // The link picker: every link in the post, what it is, and which ones to add. Where one title comes in
   // several qualities only the best is ticked, and ticking another one in that group unticks it.
+  // The link picker: one row per title. Copies of the same title in other qualities sit on that row as a
+  // toggle, so you pick the title and then the quality. What you already have, and what's already queued,
+  // wait in a quiet box below, unticked. The fit line says whether what you ticked fits the MEGA
+  // allowance and the disk.
   function openPicker(r) {
     const links = r.links, caps = r.captcha || [];
-    const groups = {};
-    links.forEach((l) => { if (l.group) groups[l.group] = (groups[l.group] || 0) + 1; });
     const labels = new Set(links.map((l) => l.label));
     const useLabels = labels.size > 1;  // the same words next to every link say nothing
-    const row = (l, i) => {
-      const dead = !!l.error;
+    const queued = (l) => /already in the queue/i.test(l.error || "");
+    // One entry per title: a group of qualities, or a link on its own.
+    const titles = [], byGroup = {};
+    links.forEach((l, i) => {
+      if (l.group) {
+        if (!byGroup[l.group]) titles.push(byGroup[l.group] = { alts: [] });
+        byGroup[l.group].alts.push(i);
+      } else titles.push({ alts: [i] });
+    });
+    titles.forEach((t) => {
+      const live = t.alts.filter((i) => !links[i].error);
+      t.dead = !live.length;
+      t.have = live.length > 0 && live.every((i) => links[i].have);
+      t.queued = t.dead && t.alts.some((i) => queued(links[i]));
+      t.pick = live.find((i) => links[i].selected) ?? live[0] ?? t.alts[0];
+      t.on = !t.dead && live.some((i) => links[i].selected);
+      t.quiet = t.have || t.queued;
+    });
+    const nameOf = (l) => {
       const raw = l.name || l.label || l.url.split("#")[0];
       // 'Season 1' on its own says nothing; show which show the files or the post named.
-      const name = l.title && !raw.toLowerCase().includes(l.title.toLowerCase()) ? `${l.title} · ${raw}` : raw;
+      return l.title && !raw.toLowerCase().includes(l.title.toLowerCase()) ? `${l.title} · ${raw}` : raw;
+    };
+    const row = (t, k) => {
+      const l = links[t.pick];
+      const name = nameOf(l);
       const bits = [l.kind === "series" ? (l.seasons.length ? (l.seasons.length > 1 ? `Seasons ${l.seasons[0]}–${l.seasons[l.seasons.length - 1]}` : `Season ${l.seasons[0]}`) : "Series") : "Movie"];
-      if (l.size) bits.push(fmtBytes(l.size));
+      if (t.alts.length === 1 && l.size) bits.push(fmtBytes(l.size));
       if (l.files > 1) bits.push(`${l.files} files`);
-      return `<label class="pick${dead ? " dead" : ""}${l.selected ? "" : " off"}"><input type="checkbox" data-i="${i}" ${l.selected ? "checked" : ""} ${dead ? "disabled" : ""}${l.group ? ` data-group="${esc(l.group)}"` : ""}>
-        <div class="grow"><div class="row" style="gap:8px"><span class="name">${esc(name)}</span>${l.resolution ? `<span class="q">${esc(l.resolution)}</span>` : ""}</div>
+      const alts = t.alts.length > 1 ? `<div class="qseg" role="radiogroup" aria-label="Quality">${t.alts.map((i) => {
+        const a = links[i];
+        return `<label class="${a.error ? "dead" : ""}"><input type="radio" name="q-${k}" value="${i}" ${i === t.pick ? "checked" : ""} ${a.error ? "disabled" : ""}><span><b>${esc(a.resolution || "Other")}</b> ${a.size ? fmtBytes(a.size) : ""}</span></label>`;
+      }).join("")}</div>` : "";
+      const why = t.queued ? "Already in the queue." : t.dead ? l.error : "";
+      // A row with a quality toggle is a div (labels can't nest); a click on it ticks the box in the click handler.
+      const tag = alts ? "div" : "label";
+      return `<${tag} class="pick${t.dead ? " dead" : ""}${t.on ? "" : " off"}"><input type="checkbox" data-t="${k}" aria-label="${esc(name)}" ${t.on ? "checked" : ""} ${t.dead ? "disabled" : ""}>
+        <div class="grow"><div class="row" style="gap:8px"><span class="name">${esc(name)}</span>${t.alts.length === 1 && l.resolution ? `<span class="q">${esc(l.resolution)}</span>` : ""}</div>
         <div class="meta">${bits.map((b) => `<span>${esc(b)}</span>`).join("")}</div>
         ${useLabels && l.label && l.label !== name ? `<div class="muted small">In the post: ${esc(l.label)}</div>` : ""}
-        ${l.group && !dead ? `<div class="alt">Same title in ${groups[l.group]} qualities. Pick one.</div>` : ""}
-        ${l.have && !dead ? `<div class="have-note">${ICON.check}<span>${esc(l.have)} Tick it to get it again.</span></div>` : ""}
-        ${dead ? `<div class="err">${esc(l.error)}</div>` : ""}</div></label>`;
+        ${alts}
+        ${t.have ? `<div class="have-note">${ICON.check}<span>${esc(l.have)} Tick it to get it again.</span></div>` : ""}
+        ${why ? `<div class="${t.queued ? "muted small" : "err"}">${esc(why)}</div>` : ""}</div></${tag}>`;
     };
     const capRow = (u, i) => `<label class="pick"><input type="checkbox" data-cap="${i}" checked><div class="grow"><div class="name">Captcha link</div>
       <div class="meta"><span>${esc(u.split("/")[2] || u)}</span></div><div class="muted small">Linkarr holds it for you to solve, then carries on with the MEGA link you paste back.</div></div></label>`;
     const d = document.createElement("dialog");
     d.className = "picker";
-    const nHave = links.filter((l) => l.have && !l.error).length;
-    const nNew = links.filter((l) => !l.have && !l.error).length;
+    const main = titles.map((t, k) => [t, k]).filter(([t]) => !t.quiet);
+    const quiet = titles.map((t, k) => [t, k]).filter(([t]) => t.quiet);
+    const nNew = main.filter(([t]) => !t.dead).length;
     d.innerHTML = `<div class="head"><div class="label acc">${links.length + caps.length} link${links.length + caps.length === 1 ? "" : "s"} in this post</div><h2>Pick what to add</h2>
-      ${nHave ? `<div class="small muted">${nHave} you already have ${nHave === 1 ? "is" : "are"} left unticked. ${nNew} ${nNew === 1 ? "is" : "are"} new.</div>` : ""}</div>
-      <div class="body">${links.map(row).join("")}${caps.map(capRow).join("")}
+      <div class="small muted">${titles.length} title${titles.length === 1 ? "" : "s"}${nNew !== titles.length ? `, ${nNew} new` : ""}.${titles.some((t) => t.alts.length > 1) ? " Where a title comes in more than one quality, pick the one you want." : ""}</div></div>
+      <div class="body">${main.map(([t, k]) => row(t, k)).join("")}${caps.map(capRow).join("")}
+        ${quiet.length ? `<div class="pick-quiet"><div class="label">Already have or already queued · ${quiet.length}</div>${quiet.map(([t, k]) => row(t, k)).join("")}</div>` : ""}
         ${r.more ? `<div class="muted small" style="padding:10px 0">${r.more} more links weren't read. Add them in a second go.</div>` : ""}</div>
-      <div class="foot"><label class="f"><span>Archive password${r.password ? " (found in the post)" : ", if the files are locked"}</span>
+      <div class="foot"><div class="fit" id="pick-fit"></div>
+        <label class="f"><span>Archive password${r.password ? " (found in the post)" : ", if the files are locked"}</span>
         <input type="text" id="pick-pass" value="${esc(r.password || "")}" autocomplete="off" spellcheck="false" placeholder="Leave empty to try your saved passwords"></label>
-        <div class="row"><button class="btn primary" data-pick="some">Add</button><button class="btn" data-pick="all">${nHave ? "Add all new" : "Add all"}</button><div class="grow"></div><button class="btn ghost" data-pick="no">Cancel</button></div></div>`;
+        <div class="row"><button class="btn primary" data-pick="some">Add</button>${quiet.length && nNew ? `<button class="btn" data-pick="all">Add all new</button>` : ""}<div class="grow"></div><button class="btn ghost" data-pick="no">Cancel</button></div></div>`;
     document.body.appendChild(d);
     const boxes = () => $$("input[type=checkbox]", d);
+    const chosen = (k) => { const q = $(`input[name="q-${k}"]:checked`, d); return q ? +q.value : titles[k].pick; };
+    const fit = () => {
+      const ov = state.overview || {};
+      const size = boxes().filter((b) => b.checked && b.dataset.t != null).reduce((n, b) => n + (links[chosen(+b.dataset.t)].size || 0), 0);
+      const q = ov.quota && ov.quota.max ? Math.max(0, ov.quota.max - ov.quota.used) : null;
+      const parts = [`<b>${fmtBytes(size)}</b> ticked`];
+      if (q != null) parts.push(`<span class="${size > q ? "bad" : ""}">${fmtBytes(q)} MEGA allowance left</span>`);
+      if (ov.free != null) parts.push(`<span class="${size > ov.free ? "bad" : ""}">${fmtBytes(ov.free)} free on disk</span>`);
+      const over = (q != null && size > q) || (ov.free != null && size > ov.free);
+      $("#pick-fit", d).innerHTML = parts.join(`<span class="sep">·</span>`) + (size ? `<span class="${over ? "bad" : "ok"}">${over ? "Doesn't fit" : "Fits"}</span>` : "");
+    };
     const count = () => {
       const n = boxes().filter((b) => b.checked).length;
       $('[data-pick="some"]', d).textContent = n ? `Add ${n}` : "Add";
       $('[data-pick="some"]', d).disabled = !n;
       boxes().forEach((b) => b.closest(".pick").classList.toggle("off", !b.checked));
+      fit();
     };
     d.addEventListener("change", (e) => {
       const b = e.target;
-      if (b.checked && b.dataset.group) boxes().forEach((o) => { if (o !== b && o.dataset.group === b.dataset.group) o.checked = false; });
+      if (b.type === "radio") {  // picking a quality ticks the title
+        const box = b.closest(".pick").querySelector("input[type=checkbox]");
+        if (box) box.checked = true;
+      }
       count();
     });
     const close = () => { d.close(); d.remove(); };
     d.addEventListener("click", (e) => {
       const b = e.target.closest("[data-pick]");
+      const rowDiv = e.target.closest("div.pick");
+      if (!b && rowDiv && !e.target.closest(".qseg, input")) {
+        const box = rowDiv.querySelector("input[type=checkbox]");
+        if (box && !box.disabled) { box.checked = !box.checked; count(); }
+        return;
+      }
       if (!b) { if (e.target === d) close(); return; }
       if (b.dataset.pick === "no") return close();
       const all = b.dataset.pick === "all";
-      // Add all never re-downloads what you have, unless you ticked it yourself.
-      const picked = boxes().filter((x) => !x.disabled && (x.checked || (all && !(x.dataset.i != null && links[+x.dataset.i].have))));
-      const items = picked.filter((x) => x.dataset.i != null).map((x) => links[+x.dataset.i]);
+      // Add all new never re-downloads what you have, unless you ticked it yourself.
+      const picked = boxes().filter((x) => !x.disabled && (x.checked || (all && x.dataset.t != null && !titles[+x.dataset.t].quiet)));
+      const items = picked.filter((x) => x.dataset.t != null).map((x) => links[chosen(+x.dataset.t)]);
       const cs = picked.filter((x) => x.dataset.cap != null).map((x) => caps[+x.dataset.cap]);
       const pw = $("#pick-pass", d).value.trim();
       close();
@@ -557,6 +611,8 @@
   // ---------- activity ----------
   async function renderActivity() {
     title("Activity");
+    // History gets its own button here: on a phone the bottom tabs have no room for it.
+    $("#top-extra").innerHTML = `<a class="btn sm" href="#/history">${ICON.history}History</a>`;
     if (!state.overview) page().innerHTML = `<div class="muted">Loading…</div>`;
     await refreshActivity();
     if (state.route === "") every(() => { if (!busy() && !document.hidden) refreshActivity(); }, 3000);
@@ -581,13 +637,16 @@
     }
     const now = running.find((j) => ["downloading", "processing", "moving"].includes(j.status));
     if (now) html += heroEl(now, ov, running.indexOf(now) + 1, running.length);
+    // Wide screens: what needs you and the drafts on the left, Up next and Just landed on the right.
+    html += `<div class="act-cols"><div class="act-main">`;
     if (needs.length) {
       html += `<div class="section"><div class="spread"><div class="row" style="gap:10px;align-items:baseline"><h2>Needs you</h2><span class="count num" style="color:var(--accent)">${needs.length}</span></div></div>
-        <div class="cards">${needs.map((n) => n.alert ? alertCard(n.alert) : n.failed ? failedCard(n.failed) : captchaCard(n.captcha)).join("")}</div></div>`;
+        <div class="cards boxed">${needs.map((n) => n.alert ? alertCard(n.alert) : n.failed ? failedCard(n.failed) : captchaCard(n.captcha)).join("")}</div></div>`;
     }
     const ready = drafts.filter((j) => j.status === "draft").length;
     if (drafts.length) html += `<div class="section"><div class="spread"><div class="row" style="gap:10px;align-items:baseline"><h2>Check and start</h2><span class="count num">${drafts.length}</span></div>${ready > 1 ? `<div class="row">
-      <button class="btn sm primary" data-action="start-all" data-when="now">Start all ${ready}</button><button class="btn sm" data-action="start-all" data-when="tonight">All tonight</button></div>` : ""}</div><div class="cards">${drafts.map((j) => jobCard(j, ov)).join("")}</div></div>`;
+      <button class="btn sm primary" data-action="start-all" data-when="now">Start all ${ready}</button><button class="btn sm" data-action="start-all" data-when="tonight">All tonight</button></div>` : ""}</div><div class="cards boxed">${drafts.map((j) => jobCard(j, ov)).join("")}</div></div>`;
+    html += `</div><div class="act-side">`;
     const rest = running.filter((j) => j !== now);
     const left = rest.reduce((t, j) => t + Math.max(0, j.size - j.done_bytes), 0);
     html += `<div class="section"><div class="spread"><div class="row" style="gap:10px;align-items:baseline"><h2>${now ? "Up next" : "Downloading"}</h2>${rest.length ? `<span class="count num">${rest.length}</span>` : ""}</div>
@@ -599,6 +658,7 @@
       html += `<div class="section"><div class="spread"><h2>Just landed</h2><a href="#/history" class="small">All history</a></div>
         <div class="list recent">${ov.recent.map(recentRow).join("")}</div></div>`;
     }
+    html += `</div></div>`;
     morph(page(), html);
   }
 
@@ -673,7 +733,7 @@
     const eta = leftS ? fmtLeft(leftS) + ", then unpack, rename, move" : j.status === "processing" ? "Unpacking, then rename and move" : j.status === "moving" ? "Almost there" : "";
     const firstFile = (j.links[0] && j.links[0].name) || "";
     return `<section class="hero" aria-label="${esc(stage)}">${u && !badPosters.has(u) ? `<div class="wash" style="background-image:url('${esc(u)}')"></div>` : ""}
-      ${j.title.length <= 14 ? `<div class="ghost" aria-hidden="true">${esc(j.title)}</div>` : ""}<div class="in">${posterEl(j.poster, j.title, "lg")}
+<div class="in">${posterEl(j.poster, j.title, "lg")}
       <div class="body"><div class="label acc">${esc(stage)}${total > 1 ? ` · ${n} of ${total}` : ""}</div>
       <h2><a href="#/job/${j.id}">${esc(j.title)}</a>${j.year ? ` <span class="yr">${esc(j.year)}</span>` : ""}</h2>
       <div class="soft">${[j.kind === "movie" ? "Movie" : "Series " + seasonsOf(j), (j.genres || []).slice(0, 2).join(", "), fmtBytes(j.size)].filter(Boolean).map(esc).join(" · ")}</div>
@@ -705,7 +765,7 @@
   function libChips(j, ov) {
     const libs = (ov && ov.libraries) || [];
     if (!libs.length) return `<a href="#/settings?tab=libraries" class="small">Add a library first</a>`;
-    return `<div class="chips">${libs.map((l) => `<button class="chip ${j.library_id === l.id ? "on" : ""}" data-action="set-lib" data-job="${j.id}" data-lib="${l.id}">${esc(l.name)}</button>`).join("")}</div>`;
+    return `<label class="libpick"><span>Goes to</span><select data-lib-select data-job="${j.id}" aria-label="Library">${j.library_id ? "" : `<option value="" selected>Pick a library</option>`}${libs.map((l) => `<option value="${l.id}"${j.library_id === l.id ? " selected" : ""}>${esc(l.name)}</option>`).join("")}</select></label>`;
   }
 
   function targetLine(j) {
@@ -757,6 +817,28 @@
       }).catch(() => {});
     }
     return state.matchInfo[key];
+  }
+
+  // The files inside the link with the name each one gets. Uploads often have an odd folder name, so this
+  // is how you tell what a draft really is. Fetched once per job, library and choice.
+  function filesBlock(j, limit) {
+    if (j.show_unknown) return "";
+    const key = [j.id, j.updated_at, j.library_id, j.conflict_choice, j.folder_name, j.match_state, j.links.map((l) => l.status + l.files.filter((f) => f.selected !== false).length).join(",")].join("|");
+    if (!state.files) state.files = {};
+    if (!(key in state.files)) {
+      state.files[key] = null;
+      api("GET", `/api/jobs/${j.id}/files`).then((r) => { state.files[key] = r; rerender(); }).catch(() => { state.files[key] = { files: [] }; });
+    }
+    const r = state.files[key];
+    if (!r) return `<div class="fileprev muted small">Reading the files in the link…</div>`;
+    if (!r.files.length) return "";
+    const rows = limit ? r.files.slice(0, limit) : r.files;
+    const more = r.files.length - rows.length;
+    const multi = new Set(r.files.map((f) => f.link)).size > 1;
+    return `<div class="fileprev"><div class="fp-head"><span>In the link</span><span>${r.files.length} file${r.files.length === 1 ? "" : "s"}</span></div>
+      ${rows.map((f) => `<div class="fp-row${f.why ? " off" : ""}"><div class="fp-from"><span class="ellipsis" title="${esc(f.path)}">${esc(multi ? f.link + " / " + f.path : f.path)}</span><span class="muted">${fmtBytes(f.size)}</span></div>
+        <div class="fp-to">${f.to ? `<span class="arr">→</span><span class="ellipsis" title="${esc(f.to)}">${esc(r.target && f.to.startsWith(r.target + "/") ? f.to.slice(r.target.length + 1) : f.to)}</span>` : `<span class="muted">${esc(f.why || "Left out, not a video")}</span>`}</div></div>`).join("")}
+      ${more > 0 ? `<a class="small fp-more" href="#/job/${j.id}">+${more} more file${more === 1 ? "" : "s"}</a>` : ""}</div>`;
   }
 
   function questionBlock(j) {
@@ -835,7 +917,7 @@
       <div class="meta"><span>${j.kind === "movie" ? "Movie" : "Series"}</span><span>${fmtBytes(j.size)}</span><span>${j.links.length} link${j.links.length === 1 ? "" : "s"}</span>
       ${j.genres.includes("Documentary") ? '<span class="tag acc">Documentary</span>' : ""}${j.source === "inbox" ? '<span class="tag">From the Inbox</span>' : ""}</div>`;
     if (j.status === "draft" || j.status === "needs_answer") {
-      body += libChips(j, ov) + targetLine(j) + noteBlock(j) + findBlock(j) + questionBlock(j);
+      body += libChips(j, ov) + targetLine(j) + noteBlock(j) + findBlock(j) + questionBlock(j) + filesBlock(j, 3);
       if (j.status === "draft") {
         body += `<div class="row"><button class="btn primary" data-action="start" data-job="${j.id}">Start</button>
           <button class="btn" data-action="tonight" data-job="${j.id}">Tonight</button>
@@ -899,6 +981,7 @@
         ${draft ? `<button class="btn ghost" data-action="save-job" data-job="${j.id}">Save only</button>` : ""}<span class="muted small">Changing the title or year recalculates the folder.</span></div></div>`;
       if (j.tmdb_id) html += `<div class="section card stack"><h2>Wrong title?</h2><p class="muted small" style="margin:0">Pick the right one and the folder and files are named after it.</p><form class="row" id="tmdb-form"><input type="search" id="tmdb-q" placeholder="Search TMDB" value="${esc(j.title)}" style="flex:1 1 200px;width:auto"><button class="btn">Search</button></form><div id="tmdb-results"></div></div>`;
     }
+    if (["draft", "needs_answer", "queued", "waiting"].includes(j.status)) html += `<div class="section"><h2>Files and the names they'll get</h2>${filesBlock(j, 0)}</div>`;
     html += `<div class="section"><div class="spread"><h2>Links</h2>${editable ? `<form class="row more-link" id="more-link"><input type="text" id="more-url" placeholder="Add another link to this ${j.kind === "series" ? "show" : "job"}"><button class="btn sm">Add</button></form>` : ""}</div><div class="cards">`;
     for (const l of j.links) {
       const lpct = l.size ? Math.min(100, Math.round((100 * l.bytes_done) / l.size)) : 0;
@@ -1237,8 +1320,8 @@
         <button class="btn primary" data-action="track-all" ${imp.running ? "disabled" : ""}>${ICON.plus}Track all my series</button></div>
         <div id="track-all">${trackAllBox(imp)}</div>` + comingUp(rows) + (rows.length
         ? `<div class="section"><div class="spread"><div class="row" style="gap:10px;align-items:baseline"><h2>Series you track</h2><span class="count num">${rows.length}</span></div></div>` + showFilter(rows) + `<div class="list shows">${rows.filter((s) => !state.gapsOnly || s.missing).map((s) => `<div class="li"><div class="grow"><b>${esc(s.name)}</b>
-          <div class="muted small">${esc(showStatus(s.status))}${s.next_air ? " · next episode " + esc(airDate(s.next_air)) : ""}${s.seasons ? ` · ${s.seasons} season${s.seasons === 1 ? "" : "s"}` : ""}</div>
-          ${s.missing ? `<div class="small gap">${esc(s.missing)}</div>` : s.checked ? `<div class="small have-all">You have every episode</div>` : ""}</div>
+          <div class="muted small">${esc(showStatus(s.status))}${s.next_air ? " · next episode " + (s.next_ep ? esc(s.next_ep) + ", " : "") + esc(airDate(s.next_air)) : ""}${s.seasons ? ` · ${s.seasons} season${s.seasons === 1 ? "" : "s"}` : ""}</div>
+          ${s.missing ? `<div class="small gap">${esc(s.missing)}</div>` : s.checked ? `<div class="small have-all">You have every episode</div>` : ""}${s.monitored ? monMark(s) : ""}</div>
           ${s.missing ? `<a class="btn sm" href="#/library?q=${encodeURIComponent(s.name)}&tmdb=${s.tmdb_id}">Find</a>` : ""}
           <button class="btn sm ghost" data-action="unwatch" data-id="${s.tmdb_id}">Stop</button></div>`).join("")}</div></div>`
         : `<div class="empty"><b>No series yet</b>Press “Track all my series” to add the shows you already have, or turn it on from a search result in Library.</div>`);
@@ -1270,7 +1353,15 @@
     if (!soon.length) return "";
     const when = (d) => airDate(s_iso(d)).toUpperCase();
     return `<div class="section"><div class="spread"><div class="row" style="gap:10px;align-items:baseline"><h2>Coming up</h2><span class="count num">next 14 days</span></div></div>
-      <div class="coming">${soon.map(({ s, d }) => `<div class="it">${posterEl(s.poster, s.name, "card")}<div class="when">${esc(when(d))}</div><div class="t">${esc(s.name)}</div></div>`).join("")}</div></div>`;
+      <div class="coming">${soon.map(({ s, d }) => `<div class="it"><div class="pw">${posterEl(s.poster, s.name, "card")}${s.next_ep ? `<span class="ep">${esc(s.next_ep)}</span>` : ""}</div>
+        <div class="when">${esc(when(d))}</div><div class="t">${esc(s.name)}</div>${monMark(s)}</div>`).join("")}</div></div>`;
+  }
+  // Whether a monitored link already brings this show's new episodes. "Not monitored" only shows when
+  // Monitored links is switched on, since it means nothing otherwise.
+  function monMark(s) {
+    const m = { active: ["on", "Link monitored"], stopped: ["off", "Monitoring stopped"], dead: ["bad", "Link gone"] }[s.monitored];
+    if (m) return `<a class="mon ${m[0]}" href="#/tracker?tab=monitored"><i></i>${m[1]}</a>`;
+    return watchOn() ? `<span class="mon none"><i></i>Not monitored</span>` : "";
   }
 
   function showFilter(rows) {
@@ -1868,6 +1959,15 @@
   };
   document.addEventListener("input", markDirty);
   document.addEventListener("change", markDirty);
+  // A draft's library drop-down.
+  document.addEventListener("change", async (e) => {
+    const sel = e.target.closest && e.target.closest("[data-lib-select]");
+    if (!sel || !sel.value) return;
+    const id = parseInt(sel.dataset.job, 10);
+    try { await api("PATCH", `/api/jobs/${id}`, { library_id: parseInt(sel.value, 10) }); } catch (err) { toast(err.message); }
+    sel.blur();
+    rerender();
+  });
   // The phone's Settings page picker.
   document.addEventListener("change", (e) => {
     if (e.target.matches && e.target.matches("[data-tab-select]")) location.hash = "#/settings?tab=" + e.target.value;

@@ -834,9 +834,9 @@ class Worker:
             if quiet:
                 events = []
             miss = json.dumps(tracker.missing(det, have, today)) if have is not None else ""
-            self.db.run("UPDATE shows SET status=?, next_air=?, last_air=?, seasons=?, notified=?, missing=?, poster=?, checked_at=? "
+            self.db.run("UPDATE shows SET status=?, next_air=?, next_ep=?, last_air=?, seasons=?, notified=?, missing=?, poster=?, checked_at=? "
                         "WHERE tmdb_id=?",
-                        (det.get("status", ""), det.get("next_air", ""), det.get("last_air", ""), len(det.get("seasons", [])),
+                        (det.get("status", ""), det.get("next_air", ""), tracker.next_ep(det), det.get("last_air", ""), len(det.get("seasons", [])),
                          json.dumps(notified), miss, det.get("poster", "") or "", now(), show["tmdb_id"]))
             for text in events:
                 log.info("Show update: %s", text)

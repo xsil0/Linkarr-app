@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS shows (
   watching INTEGER NOT NULL DEFAULT 1,
   missing TEXT NOT NULL DEFAULT '',
   poster TEXT NOT NULL DEFAULT '',
+  next_ep TEXT NOT NULL DEFAULT '',
   checked_at INTEGER NOT NULL DEFAULT 0
 );
 
@@ -261,6 +262,8 @@ class Database:
             self.conn.execute("ALTER TABLE shows ADD COLUMN missing TEXT NOT NULL DEFAULT ''")
         if "poster" not in show_cols:  # 1.0: the small posters in Tracker → Coming up
             self.conn.execute("ALTER TABLE shows ADD COLUMN poster TEXT NOT NULL DEFAULT ''")
+        if "next_ep" not in show_cols:  # 1.4.0: 'S03E07' under Coming up
+            self.conn.execute("ALTER TABLE shows ADD COLUMN next_ep TEXT NOT NULL DEFAULT ''")
 
     def query(self, sql: str, params=()) -> list[sqlite3.Row]:
         with self.lock:

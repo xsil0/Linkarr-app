@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.0
+
+### Changed
+
+- **Activity.** The paste bar stays at the top. History has its own button next to the page title.
+  What needs you sits in boxed cards; on a wide screen Up next and Just landed move to a column on
+  the right. The library is one "Goes to" drop-down instead of a row of chips. The big faded title
+  behind Now downloading is gone.
+- **Link picker.** One row per title. When a post has the same title in more than one quality, the
+  qualities sit on that row as a toggle (with sizes), so you pick the title, then the quality.
+  Titles you already have, and links already in the queue, wait in a quiet box below, unticked.
+  A line at the bottom adds up what you ticked against the MEGA allowance left and the free disk
+  space, and says whether it fits.
+
+### Added
+
+- **The files in the link, with the names they'll get.** Every draft shows the first three files
+  from MEGA (the original names, odd folder names and all) and under each the folder and file name
+  it will be moved to. Junk that gets deleted, files you unticked and archives say so instead. The
+  details page lists every file. New endpoint: `GET /api/jobs/{id}/files`.
+- **Tracker → Coming up** shows the episode number on each poster (like `S03E07`) and whether a
+  monitored link already brings the show: **Link monitored**, **Monitoring stopped**, **Link gone**,
+  or **Not monitored** (only when Monitored links is on). The Series list shows the same mark and the
+  next episode's number.
+
 ## 1.3.0
 
 ### Added

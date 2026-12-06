@@ -93,3 +93,11 @@ def gap_message(show: str, season: int, miss: list[int], eps: set) -> str:
     one = len(miss) == 1
     return (f"🧩 <b>{html.escape(show)}</b>\nSeason {season} is missing episode{'' if one else 's'} {_ranges(miss)}.\n"
             f"You have episode{'s' if len(eps) != 1 else ''} {_ranges(sorted(eps))}.")
+
+
+def next_ep(det: dict) -> str:
+    """'S03E07' for the next episode TMDB lists, '' when it doesn't say."""
+    s, e = det.get("next_season"), det.get("next_episode")
+    if s is None or e is None:
+        return ""
+    return f"S{int(s):02d}E{int(e):02d}"

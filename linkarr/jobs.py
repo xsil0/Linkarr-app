@@ -1476,3 +1476,53 @@ async def show_details(ctx: Ctx, tmdb_id: int) -> dict:
 
 def media_files(paths: list[str]) -> list[str]:
     return [p for p in paths if is_video(p) or is_sub(p)]
+
+
+# ---- file names before you start ----------------------------------------------------------------
+
+def file_preview(ctx: Ctx, job_id: int) -> dict:
+    """Every file in the job's links with the name and folder it will get, worked out the way the move
+    does it, before anything is downloaded. Junk that's deleted, files you unticked and archives (their
+    insides are only known once unpacked) say so instead of a new name."""
+    job = ctx.db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    if job is None:
+        raise JobError("That job is gone.")
+    job = dict(job)
+    lib = library(ctx.db, job["library_id"])
+    target = target_path(ctx, job) if lib and not job["show_unknown"] else None
+    clean_junk = prefs.get(ctx.db, "clean_junk")
+    rows, staged = [], []
+    for link in ctx.db.query("SELECT * FROM links WHERE job_id = ? AND status != 'skipped' ORDER BY position, id", (job_id,)):
+        root = Path("/preview") / str(link["id"])
+        season = _season_of(link["name"], json.loads(link["files"] or "[]"))
+        for f in json.loads(link["files"] or "[]"):
+            row = {"link": link["name"], "path": f["path"], "size": int(f.get("size", 0)), "to": "", "why": ""}
+            rows.append(row)
+            if f.get("selected") is False and not f.get("junk"):
+                row["why"] = "Not ticked, so not downloaded"
+            elif clean_junk and files.is_junk(Path(f["path"]), row["size"]):
+                row["why"] = "Deleted as junk"
+            elif files.is_archive(f["path"]):
+                row["why"] = "Unpacked after download; the files inside are named then"
+            else:
+                staged.append((root / f["path"], root, season if season is not None else link["season"], row))
+    if target is not None and staged:
+        if lib["aside"]:
+            plan = files.plan_asis([(p, r) for p, r, _s, _row in staged], target)
+        elif job["kind"] == "movie":
+            keep = ""
+            if job["conflict_choice"] == "keep":
+                keep = parse_name(staged[0][0].name)["resolution"] or "copy"
+            plan = files.plan_movie([(p, r) for p, r, _s, _row in staged], target, target.name, keep_suffix=keep)
+        else:
+            plan = files.plan_series([(p, r, s) for p, r, s, _row in staged], target, job["title"], prefs.get(ctx.db, "season_pattern"),
+                                     prefs.get(ctx.db, "episode_pattern"), prefs.get(ctx.db, "rename_episodes"))
+        where = {src: dst for src, dst in plan}
+        for p, _r, _s, row in staged:
+            dst = where.get(p)
+            if dst is not None:
+                try:
+                    row["to"] = str(dst.relative_to(ctx.cfg.media_dir))
+                except ValueError:
+                    row["to"] = str(dst)
+    return {"files": rows, "target": str(target.relative_to(ctx.cfg.media_dir)) if target is not None else ""}

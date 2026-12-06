@@ -59,3 +59,40 @@ def test_files_endpoint_and_shows_say_monitored(client):
     assert rows[202]["monitored"] == "stopped"
     assert rows[203]["monitored"] == ""
     assert client.get("/api/jobs/9999/files", headers=H).status_code == 404
+
+
+# ---- 1.4.1: a show picked for one folder must not claim another ----------------------------------
+
+def _row(db, tid):
+    r = db.one("SELECT folder, watching FROM shows WHERE tmdb_id=?", (tid,))
+    return (r["folder"], r["watching"]) if r else None
+
+
+def test_picking_a_show_for_a_folder_releases_a_wrong_claim(client):
+    sign_up(client)
+    db = client.app.state.ctx.db
+    db.run("INSERT INTO shows (tmdb_id, name, folder, library_id, watching) VALUES (900, 'Family Matters', 'Gomorra', 2, 1)")
+    r = client.post("/api/shows/901/watch", json={"watching": True, "name": "Gomorrah", "folder": "Gomorra", "library_id": 2}, headers=H)
+    assert r.status_code == 200
+    assert _row(db, 901) == ("Gomorra", 1)
+    assert _row(db, 900) == ("", 0)
+
+
+def test_stop_lets_go_of_the_folder(client):
+    sign_up(client)
+    db = client.app.state.ctx.db
+    db.run("INSERT INTO shows (tmdb_id, name, folder, library_id, watching) VALUES (900, 'Family Matters', 'Gomorra', 2, 1)")
+    client.post("/api/shows/900/watch", json={"watching": False}, headers=H)
+    assert _row(db, 900) == ("", 0)
+    client.post("/api/shows/900/watch", json={"watching": True, "name": "Family Matters", "folder": "Family Matters (2024)", "library_id": 2}, headers=H)
+    assert _row(db, 900) == ("Family Matters (2024)", 1)
+
+
+def test_tracker_folder_ignored_when_plex_says_its_another_show(ctx, libs):
+    from linkarr.jobs import _existing_folder
+    lib = libs["TV Shows"]
+    (ctx.cfg.media_dir / "TV Shows" / "Gomorra").mkdir()
+    ctx.db.run("INSERT INTO shows (tmdb_id, name, folder, library_id, watching) VALUES (900, 'Family Matters', 'Gomorra', ?, 1)", (lib["id"],))
+    assert _existing_folder(ctx, lib, "Family Matters", 2024, 900) == "Gomorra"
+    ctx.db.set_setting("plex_index", {str(lib["id"]): {"Gomorra": {"tmdb": 901, "title": "Gomorrah"}}})
+    assert _existing_folder(ctx, lib, "Family Matters", 2024, 900) == ""

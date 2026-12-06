@@ -618,9 +618,15 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
                 folder = jobs.rename_show_folder(ctx_of(request), body.library_id, folder, body.name[:200], body.year)
             except (JobError, OSError) as e:
                 note = str(e) if isinstance(e, JobError) else f"Couldn't rename the folder: {e}"
+        if body.watching and folder and body.library_id is not None:
+            # A folder holds one show. Picking a show for it takes it off any other show that claimed it (an
+            # older wrong pick), so the folder isn't matched or filed as two titles.
+            db.run("UPDATE shows SET folder='', watching=0 WHERE library_id=? AND folder=? AND tmdb_id != ?",
+                   (body.library_id, folder, tmdb_id))
         db.run("INSERT INTO shows (tmdb_id, name, folder, library_id, watching, poster) VALUES (?,?,?,?,?,?) "
                "ON CONFLICT(tmdb_id) DO UPDATE SET watching=excluded.watching, "
-               "folder=CASE WHEN excluded.folder != '' THEN excluded.folder ELSE shows.folder END, "
+               # Stop lets go of the folder too, so Track all offers it again and a wrong pick can be redone.
+               "folder=CASE WHEN excluded.watching = 0 THEN '' WHEN excluded.folder != '' THEN excluded.folder ELSE shows.folder END, "
                "library_id=coalesce(excluded.library_id, shows.library_id), "
                "poster=CASE WHEN shows.poster = '' THEN excluded.poster ELSE shows.poster END",
                (tmdb_id, body.name[:200] or str(tmdb_id), folder, body.library_id, 1 if body.watching else 0, poster))

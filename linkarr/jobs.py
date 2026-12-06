@@ -947,7 +947,9 @@ def _existing_folder(ctx: Ctx, lib: dict, title: str, year, tmdb_id) -> str:
         if by_id:
             return by_id[0]
         row = ctx.db.one("SELECT folder FROM shows WHERE tmdb_id = ? AND library_id = ?", (tmdb_id, lib["id"]))
-        if row and row["folder"] in existing:
+        plex_says = plex_index(ctx.db, lib["id"]).get(row["folder"], {}).get("tmdb") if row else None
+        # Only when Plex doesn't say that folder is a different show (a wrong pick in the Tracker).
+        if row and row["folder"] in existing and plex_says in (None, tmdb_id):
             return row["folder"]
     name = naming.show_folder(title, year, prefs.get(ctx.db, "show_pattern"))
     if name in existing:

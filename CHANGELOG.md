@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.1
+
+### Fixed
+
+- **A show tracked under the wrong folder** (Library showed "Gomorra" with the Family Matters poster).
+  In Track all's list of folders it couldn't match, the Track this buttons remembered a folder by its
+  place in the list. Tracking one folder takes it off the list, so a later Track this could save the
+  show against the next folder down. Buttons now name the folder itself.
+- A folder now belongs to one show: picking a show for a folder takes it off any other show that
+  claimed it.
+- **Stop** in the Tracker now lets go of the folder too, so Track all offers it again and a wrong pick
+  can be redone.
+- Match to show no longer uses a Tracker folder when Plex says that folder is a different show.
+
 ## 1.4.0
 
 ### Changed

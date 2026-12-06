@@ -1387,29 +1387,34 @@
   // A show folder Track all couldn't match: search TMDB for it and track the right one by hand.
   function unmatchedRow(m, i) {
     const key = m.library_id + "|" + m.folder, f = state.trackFind[key];
-    const hits = f ? (f.html || "") : "";
+    const hits = f ? trackHits(key, f) : "";
     const inside = m.from_files ? `<div class="muted tiny">The files inside say <b>${esc(m.from_files)}</b></div>` : "";
     return `<div class="li" style="flex-wrap:wrap"><div class="grow" style="min-width:0"><div class="ellipsis">${esc(m.folder)} <span class="muted small">${esc(m.library)}</span></div>${inside}</div>
-      ${f ? "" : `<button class="btn sm" data-action="track-find" data-i="${i}">Find</button>`}
-      ${f ? `<div class="find-wrap"><form class="row" data-track-find="${i}"><input type="search" value="${esc(f.q)}" style="flex:1 1 200px;width:auto" autocomplete="off" aria-label="Show to search for"><button class="btn sm">Search</button></form>
+      ${f ? "" : `<button class="btn sm" data-action="track-find" data-key="${esc(key)}">Find</button>`}
+      ${f ? `<div class="find-wrap"><form class="row" data-track-find="${esc(key)}"><input type="search" value="${esc(f.q)}" style="flex:1 1 200px;width:auto" autocomplete="off" aria-label="Show to search for"><button class="btn sm">Search</button></form>
         <div class="find">${hits}</div>
-        <label class="check small"><input type="checkbox" data-action="track-rename" data-i="${i}" ${f.rename ? "checked" : ""}> Also rename the folder to the show's name</label>
+        <label class="check small"><input type="checkbox" data-action="track-rename" data-key="${esc(key)}" ${f.rename ? "checked" : ""}> Also rename the folder to the show's name</label>
         ${f.rename ? `<div class="muted tiny">Plex picks up the new name on its next scan. If Sonarr also manages this show, change its path there too.</div>` : ""}</div>` : ""}</div>`;
   }
-  async function trackFind(i, q) {
-    const m = (state.imp.unmatched || [])[i];
+  // Results are kept per folder (library id + folder name), never by position in the list: tracking one
+  // folder takes it off the list, and a position saved before that would point at the next folder.
+  async function trackFind(key, q) {
+    const m = unmatchedBy(key);
     if (!m) return;
-    const key = m.library_id + "|" + m.folder;
-    state.trackFind[key] = { q, rename: !!(state.trackFind[key] || {}).rename, html: `<div class="muted small">Searching…</div>` };
+    state.trackFind[key] = { q, rename: !!(state.trackFind[key] || {}).rename, hits: null, err: "" };
     redrawTrackAll();
-    try {
-      const hits = await api("GET", "/api/tmdb/search?kind=series&q=" + encodeURIComponent(q));
-      state.trackFind[key].html = hits.length ? hits.slice(0, 5).map((h) => `<div class="hit">${posterEl(h.poster, h.title, "xs")}<div class="grow"><b>${esc(h.title)}</b> ${h.year ? `<span class="yr">${h.year}</span>` : ""}
-          <div class="muted tiny desc">${esc(h.overview || "")}</div></div>
-          <button class="btn sm primary" data-action="track-pick" data-i="${i}" data-id="${h.id}" data-name="${esc(h.title)}" data-year="${h.year || ""}" data-poster="${esc(h.poster || "")}">Track this</button></div>`).join("")
-        : `<div class="muted small">Nothing found. Try fewer words.</div>`;
-    } catch (e) { state.trackFind[key].html = `<div class="err">${esc(e.message)}</div>`; }
+    try { state.trackFind[key].hits = await api("GET", "/api/tmdb/search?kind=series&q=" + encodeURIComponent(q)); }
+    catch (e) { state.trackFind[key].err = e.message; }
     redrawTrackAll();
+  }
+  const unmatchedBy = (key) => ((state.imp && state.imp.unmatched) || []).find((m) => m.library_id + "|" + m.folder === key);
+  function trackHits(key, f) {
+    if (f.err) return `<div class="err">${esc(f.err)}</div>`;
+    if (!f.hits) return `<div class="muted small">Searching…</div>`;
+    if (!f.hits.length) return `<div class="muted small">Nothing found. Try fewer words.</div>`;
+    return f.hits.slice(0, 5).map((h) => `<div class="hit">${posterEl(h.poster, h.title, "xs")}<div class="grow"><b>${esc(h.title)}</b> ${h.year ? `<span class="yr">${h.year}</span>` : ""}
+      <div class="muted tiny desc">${esc(h.overview || "")}</div></div>
+      <button class="btn sm primary" data-action="track-pick" data-key="${esc(key)}" data-id="${h.id}" data-name="${esc(h.title)}" data-year="${h.year || ""}" data-poster="${esc(h.poster || "")}">Track this</button></div>`).join("");
   }
   const redrawTrackAll = () => { const box = $("#track-all"); if (box && state.imp) morph(box, trackAllBox(state.imp)); };
 
@@ -1849,9 +1854,10 @@
       case "watch-set": await api("POST", `/api/watches/${d.id}`, { active: d.on === "1" }); toast(d.on === "1" ? "Monitoring again." : "Stopped monitoring."); return renderWatched();
       case "watch-del": if (!confirm("Stop monitoring this link and remove it from the list? Nothing in your library changes.")) return; await api("DELETE", `/api/watches/${d.id}`); return renderWatched();
       case "morning": { await saveAll(); const r = await api("POST", "/api/morning/send"); toast(r.sent ? "Sent the morning summary." : "Nothing came in since the last one, so nothing was sent."); return; }
-      case "track-find": { const m = state.imp.unmatched[+d.i]; return trackFind(+d.i, m.query || m.folder); }
+      case "track-find": { const m = unmatchedBy(d.key); return m ? trackFind(d.key, m.query || m.folder) : null; }
       case "track-pick": {
-        const m = state.imp.unmatched[+d.i];
+        const m = unmatchedBy(d.key);
+        if (!m) { toast("That folder is no longer on the list."); return renderShows(); }
         const f = state.trackFind[m.library_id + "|" + m.folder] || {};
         const r = await api("POST", `/api/shows/${d.id}/watch`, { watching: true, name: d.name, folder: m.folder, library_id: m.library_id,
           poster: d.poster || "", rename: !!f.rename, year: d.year ? parseInt(d.year, 10) : null });
@@ -1859,7 +1865,7 @@
         delete state.trackFind[m.library_id + "|" + m.folder];
         return renderShows();
       }
-      case "track-rename": { const m = state.imp.unmatched[+d.i], f = state.trackFind[m.library_id + "|" + m.folder]; if (f) { f.rename = el.checked; redrawTrackAll(); } return; }
+      case "track-rename": { const f = state.trackFind[d.key]; if (f) { f.rename = el.checked; redrawTrackAll(); } return; }
       case "track-all": el.disabled = true; await api("POST", "/api/shows/track-all"); return renderShows();
       case "unwatch": await api("POST", `/api/shows/${d.id}/watch`, { watching: false }); return renderShows();
       case "refile": return refileBox(el);
@@ -1943,7 +1949,7 @@
 
   document.addEventListener("submit", (e) => {
     const t = e.target.closest && e.target.closest("[data-track-find]");
-    if (t) { e.preventDefault(); const q = $("input", t).value.trim(); if (q) trackFind(parseInt(t.dataset.trackFind, 10), q); return; }
+    if (t) { e.preventDefault(); const q = $("input", t).value.trim(); if (q) trackFind(t.dataset.trackFind, q); return; }
     const f = e.target.closest && e.target.closest("[data-find-form]");
     if (!f) return;
     e.preventDefault();

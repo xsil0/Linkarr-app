@@ -19,6 +19,11 @@ DEFAULTS = {
     "inbox_enabled": True,
     "inbox_dir": "Linkarr Inbox",
     "inbox_auto_start": False,
+    # SABnzbd (1.5.0): watch its completed folder, mapped into the container, and file what lands like the Inbox.
+    "sab_enabled": False,
+    "sab_dir": "",                   # the path inside the Linkarr container, like /downloads/complete
+    "sab_categories": "",            # comma separated category folders inside it; empty = items sit right in it
+    "sab_auto_start": False,
     "auto_start": False,             # start a new link straight away when Linkarr is sure what it is
     "max_parallel": 1,
     "night_start": "01:00",          # 'Tonight' downloads wait until this time
@@ -78,6 +83,7 @@ KINDS = {
     "movie_pattern": str, "show_pattern": str, "season_pattern": str, "episode_pattern": str,
     "rename_episodes": bool, "unpack": bool, "clean_junk": bool, "check_video": bool,
     "recycle_days": int, "work_dir": str, "inbox_enabled": bool, "inbox_dir": str, "inbox_auto_start": bool, "auto_start": bool,
+    "sab_enabled": bool, "sab_dir": str, "sab_categories": str, "sab_auto_start": bool,
     "max_parallel": int, "night_start": str, "plex_url": str, "jellyfin_url": str, "emby_url": str, "archive_passwords": list, "telegram_chats": list, "gateway_url": str,
     "notify_done": bool, "notify_series": bool, "subs_enabled": bool, "subs_languages": str, "opensubtitles_user": str,
     "roundup_enabled": bool, "roundup_day": str, "quota_guard": bool, "theme": str,
@@ -138,6 +144,17 @@ def set_many(db: Database, values: dict) -> dict:
             v = v.strip("/") or DEFAULTS[k]
             if ".." in v.split("/"):
                 raise ValueError("Folders must stay inside the media folder.")
+        if k == "sab_dir" and v:
+            v = "/" + v.strip("/") if v.startswith("/") else v
+            if not v.startswith("/"):
+                raise ValueError("Use the SABnzbd folder's full path inside the Linkarr container, like /downloads/complete.")
+            if ".." in v.split("/"):
+                raise ValueError("The SABnzbd folder can't contain '..'.")
+        if k == "sab_categories":
+            cats = [c.strip().strip("/") for c in v.split(",") if c.strip().strip("/")]
+            if any(".." in c or "/" in c for c in cats):
+                raise ValueError("Categories are folder names inside the SABnzbd folder, like tv, movies.")
+            v = ", ".join(dict.fromkeys(cats))[:200]
         if k == "roundup_day" and v not in DAYS:
             v = "sun"
         if k == "theme" and v not in THEMES:

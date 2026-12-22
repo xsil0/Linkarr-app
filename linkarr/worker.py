@@ -24,6 +24,11 @@ log = logging.getLogger("linkarr.worker")
 RETRY_GENERIC = 3       # silent retries for a generic failure before asking you
 RETRY_INTEGRITY = 1     # one silent re-download when MEGA's file check fails ('Fix issues')
 QUOTA_WAIT = 30 * 60
+SAB_KEY = "sab:"
+SAB_QUIET = 120         # seconds with nothing written before an item in SABnzbd's folder is taken
+# What SABnzbd leaves in its completed folder that isn't a finished download.
+SAB_SKIP_PREFIX = ("_UNPACK_", "_FAILED_", "_UNDERSIZED_", "_UNKNOWN_", "__ADMIN__")
+SAB_SKIP_SUFFIX = (".nzb", ".gz", ".par2", ".sfv", ".!qb", ".part", ".tmp")
 
 
 class Worker:
@@ -749,42 +754,88 @@ class Worker:
     # ---- Inbox --------------------------------------------------------------------------------
 
     async def scan_inbox(self) -> None:
-        if not prefs.get(self.db, "inbox_enabled"):
+        if prefs.get(self.db, "inbox_enabled"):
+            inbox = self.ctx.cfg.media_dir / prefs.get(self.db, "inbox_dir")
+            try:
+                inbox.mkdir(parents=True, exist_ok=True)
+                entries = [p for p in inbox.iterdir() if not p.name.startswith(".")]
+            except OSError as e:
+                log.warning("Can't read the Inbox folder: %s", e)
+            else:
+                await self._scan_entries(entries, "", "inbox")
+        await self.scan_sab()
+
+    async def scan_sab(self) -> None:
+        """SABnzbd's completed folder (Settings → Downloads). Only finished jobs are taken: SABnzbd unpacks into
+        _UNPACK_ folders and marks failed ones _FAILED_, and an item has to sit still for a couple of minutes."""
+        if not prefs.get(self.db, "sab_enabled"):
             return
-        inbox = self.ctx.cfg.media_dir / prefs.get(self.db, "inbox_dir")
-        try:
-            inbox.mkdir(parents=True, exist_ok=True)
-            entries = [p for p in inbox.iterdir() if not p.name.startswith(".")]
-        except OSError as e:
-            log.warning("Can't read the Inbox folder: %s", e)
+        folders, problem = sab_folders(self.ctx)
+        if problem:
+            if self.ctx.status.get("sab_problem") != problem:
+                log.warning("SABnzbd folder: %s", problem)
+            self.ctx.status["sab_problem"] = problem
             return
-        names = {p.name for p in entries}
-        for row in self.db.query("SELECT name FROM inbox_seen"):
-            if row["name"] not in names:
+        self.ctx.status["sab_problem"] = ""
+        entries = []
+        for folder in folders:
+            try:
+                entries += [p for p in folder.iterdir() if not sab_skip(p)]
+            except FileNotFoundError:
+                continue  # a category folder SABnzbd hasn't made yet
+            except OSError as e:
+                log.warning("Can't read the SABnzbd folder %s: %s", folder, e)
+        await self._scan_entries(entries, SAB_KEY, "sab")
+
+    async def _scan_entries(self, entries: list[Path], prefix: str, source: str) -> None:
+        """Pick up each file or folder once its size stops changing. Inbox rows are keyed by name, SABnzbd rows
+        by 'sab:' + full path, so the two lists never clean up each other's rows."""
+        keys = {prefix + (str(p) if prefix else p.name): p for p in entries}
+        mine = "name LIKE 'sab:%'" if prefix else "name NOT LIKE 'sab:%'"
+        for row in self.db.query(f"SELECT name FROM inbox_seen WHERE {mine}"):
+            if row["name"] not in keys:
                 self.db.run("DELETE FROM inbox_seen WHERE name=?", (row["name"],))
-        for p in entries:
+        for key, p in keys.items():
             if p.suffix.lower() in (".part", ".tmp", ".crdownload", ".!qb", ".mega") or p.name.endswith(".linkarr-partial"):
                 continue
-            size = await asyncio.to_thread(files.tree_size, p) if p.is_dir() else p.stat().st_size
-            row = self.db.one("SELECT * FROM inbox_seen WHERE name=?", (p.name,))
+            try:
+                size, newest = await asyncio.to_thread(files.tree_stat, p)
+            except OSError:
+                continue  # gone or renamed between listing and looking
+            row = self.db.one("SELECT * FROM inbox_seen WHERE name=?", (key,))
             if row is None:
-                self.db.run("INSERT INTO inbox_seen (name, size, stable, first_seen) VALUES (?,?,0,?)", (p.name, size, now()))
+                self.db.run("INSERT INTO inbox_seen (name, size, stable, first_seen) VALUES (?,?,0,?)", (key, size, now()))
                 continue
+            if row["job_id"]:
+                continue  # taken already and couldn't be moved out; don't make a second job
             if row["size"] != size:
-                self.db.run("UPDATE inbox_seen SET size=?, stable=0 WHERE name=?", (size, p.name))
+                self.db.run("UPDATE inbox_seen SET size=?, stable=0 WHERE name=?", (size, key))
                 continue
-            if row["stable"] < 1:
-                self.db.run("UPDATE inbox_seen SET stable=stable+1 WHERE name=?", (p.name,))
+            # The Inbox takes an item after one still look (about a minute). Another app's folder gets two still
+            # looks and nothing written in the last two minutes, in case it pauses between files.
+            need = 2 if source == "sab" else 1
+            if row["stable"] < need or (source == "sab" and time.time() - newest < SAB_QUIET):
+                self.db.run("UPDATE inbox_seen SET stable=stable+1 WHERE name=?", (key,))
                 continue
-            await self.take_from_inbox(p, size)
+            await self.take_from_inbox(p, size, key, source)
 
-    async def take_from_inbox(self, p: Path, size: int) -> None:
+    async def take_from_inbox(self, p: Path, size: int, key: str | None = None, source: str = "inbox") -> None:
+        key = key or p.name
+        where = "the SABnzbd folder" if source == "sab" else "the Inbox"
         staging = jobs.work_dir(self.ctx) / "inbox" / uuid.uuid4().hex[:12]
         staging.mkdir(parents=True, exist_ok=True)
         try:
-            files.move_file(p, staging / p.name) if p.is_file() else p.rename(staging / p.name)
+            # A thread: from another share this is a copy, and a big one must not stall the app.
+            await asyncio.to_thread(files.move_file if p.is_file() else files.move_tree, p, staging / p.name)
         except OSError as e:
-            log.warning("Couldn't take %s from the Inbox: %s", p.name, e)
+            log.warning("Couldn't take %s from %s: %s", p.name, where, e)
+            if source == "sab" and any(staging.iterdir()):
+                # Part of it was moved before the error: don't take it again and split it in two.
+                self.db.run("UPDATE inbox_seen SET job_id=-1 WHERE name=?", (key,))
+                add_alert(self.db, "error", f"Couldn't take {p.name} from SABnzbd",
+                          f"Some files are in {staging}, the rest are still in {p.parent}. {e}", None)
+            else:
+                shutil.rmtree(staging, ignore_errors=True)
             return
         flist = [{"path": str(f.relative_to(staging)), "size": f.stat().st_size, "selected": True, "junk": False}
                  for f in files.walk_files(staging)]
@@ -796,22 +847,23 @@ class Worker:
             "INSERT INTO jobs (kind, title, year, tmdb_id, poster, genres, library_id, status, source, note, created_at, updated_at) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (guess["kind"], guess["title"] or p.name, guess["year"], guess["tmdb_id"], guess["poster"], json.dumps(guess["genres"]),
-             lib["id"] if lib else None, "draft", "inbox", guess["note"], t, t)).lastrowid
+             lib["id"] if lib else None, "draft", source, guess["note"], t, t)).lastrowid
         season = jobs._season_of(p.name, flist)
         self.db.run("INSERT INTO links (job_id, url, name, season, size, files, status, bytes_done, staging, position, created_at) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (job_id, "inbox:" + p.name, p.name, season, size, json.dumps(flist), "downloaded", size, str(staging), 1, t))
-        self.db.run("UPDATE inbox_seen SET job_id=? WHERE name=?", (job_id, p.name))
+                    (job_id, f"{source}:" + p.name, p.name, season, size, json.dumps(flist), "downloaded", size, str(staging), 1, t))
+        self.db.run("UPDATE inbox_seen SET job_id=? WHERE name=?", (job_id, key))
         if guess.get("show_unknown"):
             self.db.run("UPDATE jobs SET show_unknown=1 WHERE id=?", (job_id,))
         jobs.refresh_target(self.ctx, job_id)
         jobs.use_remembered(self.ctx, job_id, p.name)
-        log.info("Picked up %s from the Inbox", p.name)
-        if prefs.get(self.db, "inbox_auto_start") and jobs.can_auto_start(self.ctx, job_id):
+        log.info("Picked up %s from %s", p.name, where)
+        if prefs.get(self.db, "sab_auto_start" if source == "sab" else "inbox_auto_start") and jobs.can_auto_start(self.ctx, job_id):
             jobs.start_job(self.ctx, job_id)
             auto = True
         if not auto:
-            add_alert(self.db, "inbox", "New in the Inbox", f"{guess['title'] or p.name}: check the details and start it.", job_id)
+            add_alert(self.db, "inbox", "New from SABnzbd" if source == "sab" else "New in the Inbox",
+                      f"{guess['title'] or p.name}: check the details and start it.", job_id)
             await self._notify_alert(job_id, None, "inbox")
 
     # ---- show status --------------------------------------------------------------------------
@@ -1013,3 +1065,41 @@ def _days_between(a: str, b: str) -> int:
         return abs((dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days)
     except ValueError:
         return 9999
+
+
+def sab_skip(p: Path) -> bool:
+    n = p.name
+    if n.startswith(".") or n.startswith(SAB_SKIP_PREFIX) or n.lower().endswith(SAB_SKIP_SUFFIX):
+        return True
+    return p.is_dir() and (p / "__ADMIN__").exists()  # SABnzbd's own bookkeeping: still being worked on
+
+
+def sab_folders(ctx: Ctx) -> tuple[list[Path], str]:
+    """The folders to watch (the completed folder, or its category folders), or what's wrong with the setting.
+    The folder has to be mapped into the container, and must not be the media folder or a library, or Linkarr
+    would take your own library apart."""
+    raw = (prefs.get(ctx.db, "sab_dir") or "").strip()
+    if not raw:
+        return [], "No folder set. Add SABnzbd's completed folder in Settings → Downloads."
+    root = Path(raw)
+    if not root.is_absolute():
+        return [], f"{raw} isn't a full path. Use the path inside the Linkarr container, like /downloads/complete."
+    if not root.is_dir():
+        return [], f"{raw} isn't there inside the Linkarr container. Map SABnzbd's completed folder into Linkarr."
+    rp = root.resolve()
+    media = ctx.cfg.media_dir.resolve()
+    if rp == media or rp in media.parents:
+        return [], f"{raw} is the media folder or holds it. Point it at SABnzbd's completed folder only."
+    blocked = [jobs.work_dir(ctx).resolve(), (ctx.cfg.media_dir / prefs.get(ctx.db, "inbox_dir")).resolve()]
+    for lib in jobs.libraries(ctx.db):
+        try:
+            blocked.append(jobs.lib_dir(ctx.cfg, lib))
+        except jobs.JobError:
+            pass
+    for b in blocked:
+        if rp == b or b in rp.parents or rp in b.parents:
+            return [], f"{raw} overlaps {b}. Point it at SABnzbd's completed folder only."
+    if rp.name.lower() in ("incomplete", "intermediate"):
+        return [], f"{raw} looks like SABnzbd's incomplete folder. Use the completed folder."
+    cats = [c for c in (x.strip().strip("/") for x in (prefs.get(ctx.db, "sab_categories") or "").split(",")) if c]
+    return ([root / c for c in cats] if cats else [root]), ""

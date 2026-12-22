@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0
+
+### Added
+
+- **SABnzbd folder** (Settings → Downloads, off until you turn it on). Linkarr watches SABnzbd's
+  completed folder and files finished Usenet downloads like the Inbox: a draft to check and start, or
+  straight in when Linkarr is sure and **Start SABnzbd items without asking** is on. Telegram says
+  "New from SABnzbd" and the card is tagged **From SABnzbd**.
+- Only finished downloads are taken: `_UNPACK_`, `_FAILED_` and `_UNDERSIZED_` folders, folders with
+  SABnzbd's `__ADMIN__` folder, `.nzb` and `.par2` files are skipped, and an item must keep the same
+  size over two looks with nothing written for two minutes.
+- **Only these category folders**: list SABnzbd categories (like `linkarr`) so Linkarr leaves the
+  ones Sonarr and Radarr use alone.
+- The folder must be mapped into the container (read/write). Setup check says when it isn't, and
+  Linkarr refuses a folder that is the media folder, a library, the Inbox, the work folder, or
+  SABnzbd's incomplete folder.
+- A download on another share is moved file by file (copy, size check, delete), off the main thread.
+
 ## 1.4.1
 
 ### Fixed

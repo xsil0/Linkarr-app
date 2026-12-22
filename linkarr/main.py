@@ -30,7 +30,7 @@ from .telegram import Telegram
 from .tmdb import IMG, Tmdb, TmdbError
 from .subs import Subs
 from .vault import NAMES, Vault
-from .worker import Worker
+from .worker import Worker, sab_folders
 
 log = logging.getLogger("linkarr")
 WEB = Path(__file__).parent / "web"
@@ -1032,6 +1032,13 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
                 add(f"Library: {lib['name']}", media_ok, str(p) + " (made on first use)")
                 continue
             add(f"Library: {lib['name']}", ok, str(p), "" if ok else "The folder is missing or Linkarr can't write to it.")
+        if prefs.get(ctx.db, "sab_enabled"):
+            folders, problem = sab_folders(ctx)
+            writable = all(os.access(f, os.W_OK) for f in folders if f.exists())
+            if not problem and not writable:
+                problem = "Linkarr can read it but can't move things out. Map it read/write."
+            add("SABnzbd folder", not problem, ", ".join(str(f) for f in folders) or prefs.get(ctx.db, "sab_dir") or "Not set",
+                problem)
         installed = ctx.mega.cmd.installed() if hasattr(ctx.mega, "cmd") else True
         add("MEGAcmd", installed, "installed" if installed else "not found", "" if installed else "Use the official Linkarr image.")
         email = await ctx.mega.cmd.whoami() if installed and hasattr(ctx.mega, "cmd") else ctx.status.get("mega_email", "")

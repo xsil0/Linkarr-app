@@ -44,6 +44,8 @@ class Notifier:
             text, rows = self.telegram.job_card(job)
             head = {"match": "❓ Same show?", "conflict": "❓ Already in your library", "inbox": "📥 New in the Inbox",
                     "recheck": "❓ Check the title", "show": "❓ Which show is this?"}[kind]
+            if kind == "inbox" and job.get("source") == "sab":
+                head = "📥 New from SABnzbd"
             await self.telegram.broadcast(f"<b>{head}</b>\n\n" + text, rows, job["id"])
             return
         link = self.ctx.db.one("SELECT * FROM links WHERE id = ?", (link_id,)) if link_id else None

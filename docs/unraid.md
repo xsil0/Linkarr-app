@@ -32,6 +32,14 @@ Docker → **Add Container**, **Advanced View** on:
 hidden `.linkarr` folder on that same share, so moving a finished download into a library is an
 instant rename, not a copy. Library folders are set in the app, not here.
 
+**SABnzbd (optional).** To have Linkarr file Usenet downloads too, add one more path: Container
+`/downloads`, Host the folder SABnzbd saves finished downloads to (its **Completed Download Folder**,
+e.g. `/mnt/user/Downloads/complete`), **Read/Write**. Then in Linkarr, Settings → Downloads →
+**SABnzbd folder**: tick it and type the path as Linkarr sees it, e.g. `/downloads` (add `/tv` and so
+on if SABnzbd puts categories in sub-folders). If Sonarr or Radarr pick up from SABnzbd as well, make
+a `linkarr` category in SABnzbd and list only that one in Linkarr, or both apps grab the same download.
+When SABnzbd's folder is on a different share from Media, each download is copied once (not renamed).
+
 **Apply.** The log (Docker tab → Linkarr icon → **Logs**) shows:
 
 ```

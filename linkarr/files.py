@@ -495,6 +495,27 @@ def move_file(src: Path, dst: Path) -> None:
     src.unlink()
 
 
+def move_tree(src: Path, dst: Path) -> None:
+    """Move a whole folder. A rename when it's on the same disk/share; otherwise file by file (copy, check
+    the size, delete), then the emptied folders go. Used to take a finished download from another app's folder."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        raise FileExistsError(str(dst))
+    try:
+        os.rename(src, dst)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    for f in walk_files(src):
+        move_file(f, dst / f.relative_to(src))
+    for dirpath, _dirs, _files in sorted(os.walk(src), key=lambda t: -len(t[0])):
+        try:
+            os.rmdir(dirpath)
+        except OSError:
+            pass
+
+
 def recycle_path(media_root: Path, original: Path, job_id: int) -> Path:
     day = time.strftime("%Y-%m-%d")
     try:
@@ -748,6 +769,22 @@ def has_video(folder: Path) -> list[str]:
 
 def tree_size(path: Path) -> int:
     return sum(f.stat().st_size for f in walk_files(path) if f.exists())
+
+
+def tree_stat(path: Path) -> tuple[int, float]:
+    """Total size and the newest change time of a file or folder, to tell when a download has finished."""
+    if path.is_file():
+        st = path.stat()
+        return st.st_size, st.st_mtime
+    size, newest = 0, path.stat().st_mtime
+    for f in walk_files(path):
+        try:
+            st = f.stat()
+        except FileNotFoundError:
+            continue
+        size += st.st_size
+        newest = max(newest, st.st_mtime)
+    return size, newest
 
 
 def is_archive(name: str) -> bool:

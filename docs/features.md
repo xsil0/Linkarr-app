@@ -126,6 +126,10 @@ handles links **you** already have, from a file host. Think of it as the import-
   three languages, unless one is already there (free API key; your OpenSubtitles login raises the
   daily allowance).
 - **Inbox folder.** Anything dropped into it is named and filed the same way.
+- **SABnzbd folder.** Optional: Linkarr watches SABnzbd's completed folder (or only some of its
+  category folders) and files finished Usenet downloads like the Inbox. It skips `_UNPACK_` and
+  `_FAILED_` folders and waits until nothing has been written for two minutes. The folder has to be
+  mapped into the container, read/write.
 - **Plex, Jellyfin and Emby.** Plex rescans the right library when something lands, then Linkarr
   checks Plex actually picked it up and tells you if it didn't. Jellyfin and Emby (Settings → Media
   servers: address and an API key, with a **Test** button) scan their libraries too. Use any of them,
@@ -207,6 +211,7 @@ link protectors won't be accepted.
 |---|---|
 | `/data` | database, encrypted keys, MEGA session, logs, daily backups |
 | `/media` | your media share: library folders, the Inbox and Linkarr's work folder |
+| `/downloads` (optional) | SABnzbd's completed folder, for Settings → Downloads → SABnzbd folder. Read/write |
 
 ### In the app
 
@@ -220,7 +225,7 @@ and tokens are encrypted at rest with `/data/secret.key`.
 | Accounts | MEGA sign-in (two-factor too) and quota; TMDB key; your download site's name, address and logo; the Send to Linkarr bookmark |
 | Media servers | Plex address and token, folder-only scans; Jellyfin and Emby address and API key |
 | Telegram | bot token, allowed chat ids, which messages you get (something landed, show news, movie release dates), weekly roundup, morning summary, nightly chat clear |
-| Downloads | auto-start, downloads at once, saved archive passwords, unpacking and cleanup, duplicate guard, quality upgrade, captcha sites, download window, monitored links, Inbox folder, subtitles |
+| Downloads | auto-start, downloads at once, saved archive passwords, unpacking and cleanup, duplicate guard, quality upgrade, captcha sites, download window, monitored links, Inbox folder, SABnzbd folder, subtitles |
 | Naming | movie, show, season and episode patterns; remembered shows |
 | System | theme, password, backup, Base64 decoder, logs |
 

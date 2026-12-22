@@ -915,7 +915,7 @@
     const errs = j.links.filter((l) => l.status === "error").length;
     let body = `<div class="spread"><div class="job-title ellipsis"><a href="#/job/${j.id}" style="color:inherit">${titleYear(j)}</a></div>${statusTag(j.status)}</div>
       <div class="meta"><span>${j.kind === "movie" ? "Movie" : "Series"}</span><span>${fmtBytes(j.size)}</span><span>${j.links.length} link${j.links.length === 1 ? "" : "s"}</span>
-      ${j.genres.includes("Documentary") ? '<span class="tag acc">Documentary</span>' : ""}${j.source === "inbox" ? '<span class="tag">From the Inbox</span>' : ""}</div>`;
+      ${j.genres.includes("Documentary") ? '<span class="tag acc">Documentary</span>' : ""}${j.source === "inbox" ? '<span class="tag">From the Inbox</span>' : j.source === "sab" ? '<span class="tag">From SABnzbd</span>' : ""}</div>`;
     if (j.status === "draft" || j.status === "needs_answer") {
       body += libChips(j, ov) + targetLine(j) + noteBlock(j) + findBlock(j) + questionBlock(j) + filesBlock(j, 3);
       if (j.status === "draft") {
@@ -1619,6 +1619,11 @@
       html += setSec("Inbox folder", "Drop finished downloads from anywhere into this folder inside the media folder, and Linkarr names and files them like a link.",
         `${box("inbox_enabled", "Watch the Inbox folder")}<div class="grid2">${field("inbox_dir", "Inbox folder")}${field("work_dir", "Work folder (downloads in progress)")}</div>
         ${box("inbox_auto_start", "Start Inbox items without asking", "Only when Linkarr is sure. Otherwise it still asks.")}`);
+      html += setSec("SABnzbd folder", "Finished Usenet downloads are named and filed like a link. Linkarr waits until SABnzbd is done: it skips the _UNPACK_ and _FAILED_ folders and anything written to in the last two minutes.",
+        `${box("sab_enabled", "Watch SABnzbd's completed folder")}
+        <div class="grid2">${field("sab_dir", "Completed folder, as Linkarr sees it", "text", 'placeholder="/downloads/complete" spellcheck="false"')}${field("sab_categories", "Only these category folders (optional)", "text", 'placeholder="linkarr" spellcheck="false"')}</div>
+        ${box("sab_auto_start", "Start SABnzbd items without asking", "Only when Linkarr is sure. Otherwise it still asks.")}
+        <div class="muted small">The folder has to be mapped into the Linkarr container, read/write (add a path in the container settings). If Sonarr or Radarr also take from SABnzbd, give Linkarr a category of its own, so the two don't grab the same download. Linkarr moves items out, and Cancel on one deletes it, same as the Inbox.</div>`);
       html += setSec("Subtitles", "After filing, save a subtitle next to the video from OpenSubtitles.com, unless one is there. Free API key at opensubtitles.com, your profile, API consumers.",
         `${box("subs_enabled", "Fetch subtitles after filing")}<div class="grid2">${field("subs_languages", "Languages, up to 3 (en, it)")}${field("opensubtitles_user", "OpenSubtitles username (optional)")}</div>
         ${secret("opensubtitles_key", "API key")}${secret("opensubtitles_password", "OpenSubtitles password (optional)")}

@@ -14,3 +14,5 @@ services:
     volumes:
       - ${APPDATA_DIR}:/data
       - ${MEDIA_DIR}:/media
+      # Optional: SABnzbd's completed folder, for Settings → Downloads → SABnzbd folder (set the path to /downloads)
+      # - ${SAB_COMPLETE_DIR}:/downloads

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.1
+
+### Fixed
+
+- **"Permission denied" on a SABnzbd download.** When SABnzbd saves files as a user Linkarr can't delete
+  for, Linkarr now checks first, touches nothing, and shows one alert with the fix (SABnzbd: Config →
+  Folders → Permissions for completed downloads = 777). It picks the download up by itself once the
+  permissions allow it.
+- A copy across shares whose original can't be deleted no longer leaves a second copy in Linkarr's
+  work folder, and a folder that fails halfway is put back together in SABnzbd's folder.
+- The "some files are in …" alert no longer appears when no file was actually moved.
+
 ## 1.5.0
 
 ### Added

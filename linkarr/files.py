@@ -487,12 +487,20 @@ def move_file(src: Path, dst: Path) -> None:
         if e.errno != errno.EXDEV:
             raise
     tmp = dst.with_name(dst.name + ".linkarr-partial")
-    shutil.copy2(src, tmp)
+    try:
+        shutil.copy2(src, tmp)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
     if tmp.stat().st_size != src.stat().st_size:
         tmp.unlink(missing_ok=True)
         raise OSError(f"Copy of {src.name} came out the wrong size.")
+    try:
+        src.unlink()
+    except OSError:
+        tmp.unlink(missing_ok=True)  # the original can't go, so don't keep a second copy of it
+        raise
     os.rename(tmp, dst)
-    src.unlink()
 
 
 def move_tree(src: Path, dst: Path) -> None:
@@ -507,8 +515,18 @@ def move_tree(src: Path, dst: Path) -> None:
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
-    for f in walk_files(src):
-        move_file(f, dst / f.relative_to(src))
+    done: list[Path] = []
+    try:
+        for f in walk_files(src):
+            move_file(f, dst / f.relative_to(src))
+            done.append(f)
+    except OSError:
+        for f in done:  # put back what already went, so the download stays in one piece
+            try:
+                move_file(dst / f.relative_to(src), f)
+            except OSError:
+                pass
+        raise
     for dirpath, _dirs, _files in sorted(os.walk(src), key=lambda t: -len(t[0])):
         try:
             os.rmdir(dirpath)
@@ -769,6 +787,22 @@ def has_video(folder: Path) -> list[str]:
 
 def tree_size(path: Path) -> int:
     return sum(f.stat().st_size for f in walk_files(path) if f.exists())
+
+
+def cant_move_out(path: Path) -> str:
+    """Why this app's user couldn't move a file or folder away (empty when it can). Moving out needs write access
+    to the folder it sits in and to every folder inside it, and read access to every file."""
+    if not os.access(path.parent, os.W_OK | os.X_OK):
+        return str(path.parent)
+    if path.is_file():
+        return "" if os.access(path, os.R_OK) else str(path)
+    for dirpath, _dirs, names in os.walk(path):
+        if not os.access(dirpath, os.R_OK | os.W_OK | os.X_OK):
+            return dirpath
+        for n in names:
+            if not os.access(os.path.join(dirpath, n), os.R_OK):
+                return os.path.join(dirpath, n)
+    return ""
 
 
 def tree_stat(path: Path) -> tuple[int, float]:

@@ -174,3 +174,39 @@ def test_setup_check_lists_the_sab_folder(client, tmp_path):
     assert items["SABnzbd folder"]["ok"] is False and "Map SABnzbd" in items["SABnzbd folder"]["fix"]
     r = client.put("/api/settings", json={"sab_dir": "relative/path"}, headers=H)
     assert r.status_code == 400
+
+
+def test_no_permission_leaves_the_download_alone_and_says_why(ctx, libs, tmp_path, monkeypatch):
+    root = _sab(ctx, tmp_path)
+    item = root / "Free.Solo.2018.1080p"
+    item.mkdir()
+    (item / "free.solo.2018.1080p.mkv").write_bytes(b"x" * 300)
+    _age(item)
+    real = os.access
+    monkeypatch.setattr(files.os, "access", lambda p, m: False if str(p) == str(item) else real(p, m))
+
+    async def go():
+        w = Worker(ctx)
+        await _scans(w, 6)
+        assert ctx.db.one("SELECT count(*) n FROM jobs")["n"] == 0
+        alerts = [a for a in jobs.open_alerts(ctx.db) if a["kind"] == "error"]
+        assert len(alerts) == 1 and "777" in alerts[0]["message"]
+        assert (item / "free.solo.2018.1080p.mkv").exists()
+        assert not files.walk_files(jobs.work_dir(ctx))
+        monkeypatch.setattr(files.os, "access", real)  # permissions fixed: picked up without doing anything
+        await _scans(w, 2)
+        assert ctx.db.one("SELECT count(*) n FROM jobs")["n"] == 1
+
+    run(go())
+
+
+def test_copy_that_cant_delete_the_original_keeps_no_second_copy(tmp_path, monkeypatch):
+    src = tmp_path / "a" / "x.mkv"
+    src.parent.mkdir()
+    src.write_bytes(b"x" * 10)
+    monkeypatch.setattr(files.os, "rename", lambda a, b: (_ for _ in ()).throw(OSError(errno.EXDEV, "x")))
+    monkeypatch.setattr(type(src), "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(PermissionError(13, "denied"))
+                        if self == src else os.remove(self))
+    with pytest.raises(PermissionError):
+        files.move_file(src, tmp_path / "b" / "x.mkv")
+    assert src.exists() and not list((tmp_path / "b").iterdir())

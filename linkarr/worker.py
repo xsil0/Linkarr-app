@@ -806,8 +806,8 @@ class Worker:
             if row is None:
                 self.db.run("INSERT INTO inbox_seen (name, size, stable, first_seen) VALUES (?,?,0,?)", (key, size, now()))
                 continue
-            if row["job_id"]:
-                continue  # taken already and couldn't be moved out; don't make a second job
+            if row["job_id"] and row["job_id"] > 0:
+                continue  # taken already; don't make a second job
             if row["size"] != size:
                 self.db.run("UPDATE inbox_seen SET size=?, stable=0 WHERE name=?", (size, key))
                 continue
@@ -817,7 +817,24 @@ class Worker:
             if row["stable"] < need or (source == "sab" and time.time() - newest < SAB_QUIET):
                 self.db.run("UPDATE inbox_seen SET stable=stable+1 WHERE name=?", (key,))
                 continue
+            if source == "sab":
+                blocked = await asyncio.to_thread(files.cant_move_out, p)
+                if blocked:
+                    await self._cant_move(p, key, blocked)
+                    continue
             await self.take_from_inbox(p, size, key, source)
+
+    async def _cant_move(self, p: Path, key: str, blocked: str) -> None:
+        """SABnzbd wrote the download as a user Linkarr can't delete for. Nothing is touched; one alert says how to
+        fix it, and the item is picked up by itself once the permissions allow it."""
+        row = self.db.one("SELECT job_id FROM inbox_seen WHERE name=?", (key,))
+        if row and row["job_id"] == -2:
+            return  # already said
+        self.db.run("UPDATE inbox_seen SET job_id=-2 WHERE name=?", (key,))
+        log.warning("Can't move %s out of the SABnzbd folder: no permission on %s", p.name, blocked)
+        add_alert(self.db, "error", f"Linkarr isn't allowed to move {p.name}",
+                  f"No permission on {blocked}. In SABnzbd: Config → Folders → Permissions for completed downloads = 777, "
+                  "then fix this one on the server (chmod -R 777 on it). Linkarr tries again by itself.", None)
 
     async def take_from_inbox(self, p: Path, size: int, key: str | None = None, source: str = "inbox") -> None:
         key = key or p.name
@@ -829,7 +846,7 @@ class Worker:
             await asyncio.to_thread(files.move_file if p.is_file() else files.move_tree, p, staging / p.name)
         except OSError as e:
             log.warning("Couldn't take %s from %s: %s", p.name, where, e)
-            if source == "sab" and any(staging.iterdir()):
+            if source == "sab" and files.walk_files(staging):
                 # Part of it was moved before the error: don't take it again and split it in two.
                 self.db.run("UPDATE inbox_seen SET job_id=-1 WHERE name=?", (key,))
                 add_alert(self.db, "error", f"Couldn't take {p.name} from SABnzbd",

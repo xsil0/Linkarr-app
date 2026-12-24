@@ -387,7 +387,8 @@ class Telegram:
                 await self.offer_decoded(chat, found)
                 return
             if not found["captcha"]:
-                await self.send(chat, self.page_link_text(text) or self.help_text())
+                await self.send(chat, self.page_link_text(text, hosts if prefs.get(self.ctx.db, "captcha_enabled") else [])
+                                or self.help_text())
                 return
             caps = found["captcha"]
         if caps:
@@ -474,15 +475,15 @@ class Telegram:
             await self.send(chat, text_, rows, job["id"])
 
     @staticmethod
-    def page_link_text(text: str) -> str:
+    def page_link_text(text: str, hosts: list[str] | None = None) -> str:
         """A link to a web page (a Reddit post, a forum thread) with no MEGA link in the message itself."""
-        m = re.search(r"https?://([^/\s]+)\S*", text or "")
-        if not m:
+        note = post.page_note(text, hosts or [])
+        if not note:
             return ""
-        site = m.group(1).lower().removeprefix("www.")
-        return (f"That's a link to a page on {html.escape(site)}, and Linkarr doesn't open pages. It only reads what you send.\n\n"
-                "Send the post's text instead: open the post, select the text with the links, and share or paste that.\n"
-                "From the Reddit app, Share only sends the post's address. Open it in the browser and copy the text there.")
+        out = html.escape(note, quote=False).replace("\n", "\n\n", 1)
+        if "reddit." in note.split("\n")[0]:
+            out += "\nFrom the Reddit app, Share only sends the post's address. Open it in the browser and copy the text there."
+        return out
 
     async def offer_post(self, chat: str, text: str, hosts: list[str]) -> None:
         """Several MEGA links in one message: list them with what's ticked, and add on a tap."""

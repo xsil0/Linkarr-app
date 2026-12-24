@@ -59,12 +59,12 @@
     for (let i = ac.length - 1; i >= bc.length; i--) a.removeChild(ac[i]);
   }
 
-  function toast(text) {
+  function toast(text, ms) {
     const t = $("#toast");
     t.textContent = text;
     t.hidden = false;
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { t.hidden = true; }, 3800);
+    toast.timer = setTimeout(() => { t.hidden = true; }, ms || 3800);
   }
 
   async function api(method, path, body, isForm) {
@@ -356,8 +356,8 @@
       let d = { layers: [] };
       try { d = await api("POST", "/api/decode", { text }); } catch (e) { /* the plain message below is enough */ }
       toast(d.layers && d.layers.length ? `Decoded ${d.layers.length} time${d.layers.length > 1 ? "s" : ""} but found no MEGA link. Settings → System → Decoder shows what's inside.`
-        : /https?:\/\/\S+/i.test(text) ? "That's a link to a page, and Linkarr doesn't open pages. Copy the post's text with its links and paste that instead."
-        : "No MEGA link in that. Paste a MEGA link or a Base64 code.");
+        : r.page_note ? r.page_note
+        : "No MEGA link in that. Paste a MEGA link or a Base64 code.", r.page_note ? 9000 : 0);
       return;
     }
     const ask = opts && opts.ask;

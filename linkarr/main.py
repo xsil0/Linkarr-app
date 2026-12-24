@@ -295,7 +295,11 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
     async def scan_post(body: Post, request: Request):
         """Reads a pasted or shared post: every link in it, what each one is, and which to tick. Adds nothing."""
         ctx = ctx_of(request)
-        return await post.scan(ctx, body.text, prefs.captcha_hosts(ctx.db) if prefs.get(ctx.db, "captcha_enabled") else [])
+        hosts = prefs.captcha_hosts(ctx.db) if prefs.get(ctx.db, "captcha_enabled") else []
+        r = await post.scan(ctx, body.text, hosts)
+        if not r["links"] and not r["captcha"]:
+            r["page_note"] = post.page_note(body.text, hosts)
+        return r
 
     class StartAll(BaseModel):
         when: str = "now"

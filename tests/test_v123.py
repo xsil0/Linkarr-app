@@ -114,4 +114,22 @@ def test_telegram_post_with_hidden_links_lists_then_adds_one_job_per_show(ctx, l
 def test_telegram_page_link_explains_why(ctx):
     tg, sent = make_tg(ctx)
     run(tg.on_message({"chat": {"id": 42}, "text": "https://www.reddit.com/r/something/comments/abc/entourage/"}))
-    assert sent.calls[-1][1]["text"].startswith("That's a link to a page on reddit.com, and Linkarr doesn't open pages.")
+    text = sent.calls[-1][1]["text"]
+    assert text.startswith("That's a page on reddit.com, not a download link. Linkarr doesn't open pages.")
+    assert "From the Reddit app, Share only sends the post's address." in text
+
+
+def test_page_note_names_the_site_and_the_link_to_copy():
+    from linkarr import post
+    url = "https://fora.example.eu/viewtopic.php?t=12345"
+    # Captcha site on the same domain: say which link to copy from the post.
+    note = post.page_note(url, ["lnk.example.eu"])
+    assert note.startswith("That's a page on fora.example.eu, not a download link.")
+    assert "copy its lnk.example.eu link" in note
+    # No captcha sites in use: point at the setting.
+    note = post.page_note(url, [])
+    assert "Settings → Downloads → Captcha sites" in note
+    # Captcha sites on another domain: no captcha hint, no sibling.
+    note = post.page_note(url, ["links.other.org"])
+    assert "Captcha sites" not in note and "links.other.org" not in note
+    assert post.page_note("no link here", []) == ""

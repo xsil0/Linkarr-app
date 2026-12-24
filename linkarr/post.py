@@ -62,6 +62,35 @@ def unescape(text: str) -> str:
     return re.sub(r"\\([_*#!~\-])", r"\1", text or "")
 
 
+def _base(host: str) -> str:
+    """'fora.example.eu' → 'example.eu': the part sites share across their subdomains."""
+    return ".".join(host.split(".")[-2:])
+
+
+def page_note(text: str, hosts: list[str]) -> str:
+    """What to say when the text is a link to a web page (a forum thread, a Reddit post) with no MEGA link,
+    no captcha link and no code in it. '' when it isn't one. Linkarr never opens the page to look.
+
+    hosts are the captcha sites in use ([] when captcha links are off). When the page is on the same site
+    as one of them (a forum on fora.example.eu, its captcha links on lnk.example.eu), the note says which
+    links to copy from the post."""
+    m = _URL.search(text or "")
+    if not m:
+        return ""
+    site = re.sub(r"^[a-z]+://", "", m.group(0), flags=re.I).split("/")[0].split(":")[0].lower().removeprefix("www.")
+    if not site:
+        return ""
+    lines = [f"That's a page on {site}, not a download link. Linkarr doesn't open pages."]
+    sibling = next((h for h in hosts if h != site and _base(h) == _base(site)), "")
+    if sibling:
+        lines.append(f"Open the post and copy its {sibling} link (or its Base64 code), then paste that here.")
+    else:
+        lines.append("Open the post and copy its MEGA link, Base64 code, or text with the links, then paste that.")
+        if not hosts:
+            lines.append("If the post's links open a captcha page, add that site in Settings → Downloads → Captcha sites.")
+    return "\n".join(lines)
+
+
 def links_in(text: str, hosts: list[str]) -> tuple[list[str], list[str]]:
     """(MEGA links, captcha links) in a post, in order. Base64 codes in the text are decoded too."""
     text = unescape((text or "")[:MAX_TEXT])

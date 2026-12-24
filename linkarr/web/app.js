@@ -982,7 +982,7 @@
       if (j.tmdb_id) html += `<div class="section card stack"><h2>Wrong title?</h2><p class="muted small" style="margin:0">Pick the right one and the folder and files are named after it.</p><form class="row" id="tmdb-form"><input type="search" id="tmdb-q" placeholder="Search TMDB" value="${esc(j.title)}" style="flex:1 1 200px;width:auto"><button class="btn">Search</button></form><div id="tmdb-results"></div></div>`;
     }
     if (["draft", "needs_answer", "queued", "waiting"].includes(j.status)) html += `<div class="section"><h2>Files and the names they'll get</h2>${filesBlock(j, 0)}</div>`;
-    html += `<div class="section"><div class="spread"><h2>Links</h2>${editable ? `<form class="row more-link" id="more-link"><input type="text" id="more-url" placeholder="Add another link to this ${j.kind === "series" ? "show" : "job"}"><button class="btn sm">Add</button></form>` : ""}</div><div class="cards">`;
+    html += `<div class="section"><div class="spread"><h2>Links</h2>${editable ? `<form class="row more-link" id="more-link"><input type="text" id="more-url" placeholder="Add another link or Base64 code to this ${j.kind === "series" ? "show" : "job"}"><button class="btn sm">Add</button></form>` : ""}</div><div class="cards">`;
     for (const l of j.links) {
       const lpct = l.size ? Math.min(100, Math.round((100 * l.bytes_done) / l.size)) : 0;
       const nSel = l.files.filter((f) => f.selected).length;

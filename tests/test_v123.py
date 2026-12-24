@@ -1,6 +1,7 @@
 """1.2.3: whole Reddit posts with links hidden behind words (Telegram and paste), several links in one Telegram
 message, and a remembered 'Season N - …' show no longer claiming every link called just 'Season 1'."""
 import httpx
+import pytest
 
 from conftest import KEY, SHOW_S1, SHOW_S2, Sent, run
 from linkarr import jobs, post, prefs
@@ -143,3 +144,18 @@ def test_search_mixes_series_in_with_many_movies():
     assert out[0]["id"] == 99                                  # exact title first
     assert [h["kind"] for h in out[:4]] == ["series", "movie", "movie", "series"]
     assert any(h["id"] == 98 for h in out[:8])                 # series still on the first screen
+
+
+def test_add_another_link_reads_a_base64_code(ctx, libs, mega):
+    import base64
+    from conftest import SHOW_S1, SHOW_S2
+    from linkarr import jobs
+    mega.add(SHOW_S1, "Severance S01", [("Severance S01/Severance.S01E01.mkv", 100)])
+    mega.add(SHOW_S2, "Severance S02", [("Severance S02/Severance.S02E01.mkv", 100)])
+    j = run(jobs.add_link(ctx, SHOW_S1))
+    code = base64.b64encode(SHOW_S2.encode()).decode()
+    j2 = run(jobs.add_link(ctx, code, j["id"]))
+    assert j2["id"] == j["id"]
+    assert ctx.db.one("SELECT count(*) AS n FROM links WHERE job_id = ?", (j["id"],))["n"] == 2
+    with pytest.raises(jobs.JobError, match="Base64 code"):
+        run(jobs.add_link(ctx, "nothing useful here", j["id"]))

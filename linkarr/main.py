@@ -270,7 +270,7 @@ def create_app(cfg: Config | None = None, mega: Mega | None = None, tmdb_client:
     # ---- jobs -----------------------------------------------------------------------------
 
     class NewLink(BaseModel):
-        url: str = Field(min_length=10, max_length=2000)
+        url: str = Field(min_length=10, max_length=20000)
         job_id: int | None = None
         kind: str | None = None
         archive_password: str = Field(default="", max_length=100)

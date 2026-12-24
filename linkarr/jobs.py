@@ -469,12 +469,24 @@ def quality_text(q: dict) -> str:
 
 
 async def add_link(ctx: Ctx, url: str, job_id: int | None = None, kind_hint: str | None = None, hint: str = "") -> dict:
-    """Reads a link and makes a draft job (or adds the link to an existing job)."""
+    """Reads a link (or a Base64 code with one inside) and makes a draft job, or adds it to an existing job.
+    A code holding several links adds them all to the same job."""
     urls = find_links(url)
     if not urls:
-        if captcha.find(url, prefs.captcha_hosts(ctx.db)):
-            raise JobError("That's a captcha link. Open it, solve the captcha, then paste the MEGA link it shows.")
-        raise JobError("That isn't a MEGA link I can read.")
+        hosts = prefs.captcha_hosts(ctx.db)
+        found = decode.unwrap(url, hosts=hosts)
+        urls = found["links"]
+        if not urls:
+            if captcha.find(url, hosts) or found["captcha"]:
+                raise JobError("That's a captcha link. Open it, solve the captcha, then paste the MEGA link it shows.")
+            raise JobError("That isn't a MEGA link or a Base64 code I can read.")
+        job = await add_link(ctx, urls[0], job_id, kind_hint, hint)
+        for more in urls[1:]:
+            try:
+                job = await add_link(ctx, more, job["id"], kind_hint, hint)
+            except JobError as e:
+                log.info("Decoded link skipped: %s", e)
+        return job
     url = urls[0]
     if ctx.db.one("SELECT 1 FROM links l JOIN jobs j ON j.id = l.job_id WHERE l.url = ? AND j.status IN ('draft',%s)"
                   % ",".join("?" * len(ACTIVE)), (url, *ACTIVE)):

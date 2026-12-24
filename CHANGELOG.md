@@ -16,6 +16,8 @@
 - **Wrong title? search finds series again.** Movies were listed first and the list shows eight, so a
   name with many movies (a singer's concert films) pushed every series off it. Movies and series now
   take turns, and a title that's exactly what you typed comes first.
+- **Add another link to this show reads Base64 codes.** The box only took a plain MEGA link; a code
+  is now decoded like in the paste bar, and a code with several links adds them all to the job.
 
 ## 1.5.1
 

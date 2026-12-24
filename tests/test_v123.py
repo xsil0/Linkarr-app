@@ -1,6 +1,7 @@
 """1.2.3: whole Reddit posts with links hidden behind words (Telegram and paste), several links in one Telegram
 message, and a remembered 'Season N - …' show no longer claiming every link called just 'Season 1'."""
 import httpx
+import pytest
 
 from conftest import KEY, SHOW_S1, SHOW_S2, Sent, run
 from linkarr import jobs, post, prefs
@@ -114,4 +115,47 @@ def test_telegram_post_with_hidden_links_lists_then_adds_one_job_per_show(ctx, l
 def test_telegram_page_link_explains_why(ctx):
     tg, sent = make_tg(ctx)
     run(tg.on_message({"chat": {"id": 42}, "text": "https://www.reddit.com/r/something/comments/abc/entourage/"}))
-    assert sent.calls[-1][1]["text"].startswith("That's a link to a page on reddit.com, and Linkarr doesn't open pages.")
+    text = sent.calls[-1][1]["text"]
+    assert text.startswith("That's a page on reddit.com, not a download link. Linkarr doesn't open pages.")
+    assert "From the Reddit app, Share only sends the post's address." in text
+
+
+def test_page_note_names_the_site_and_the_link_to_copy():
+    from linkarr import post
+    url = "https://fora.example.eu/viewtopic.php?t=12345"
+    # Captcha site on the same domain: say which link to copy from the post.
+    note = post.page_note(url, ["lnk.example.eu"])
+    assert note.startswith("That's a page on fora.example.eu, not a download link.")
+    assert "copy its lnk.example.eu link" in note
+    # No captcha sites in use: point at the setting.
+    note = post.page_note(url, [])
+    assert "Settings → Downloads → Captcha sites" in note
+    # Captcha sites on another domain: no captcha hint, no sibling.
+    note = post.page_note(url, ["links.other.org"])
+    assert "Captcha sites" not in note and "links.other.org" not in note
+    assert post.page_note("no link here", []) == ""
+
+
+def test_search_mixes_series_in_with_many_movies():
+    from linkarr.tmdb import _mix
+    movies = [{"id": i, "kind": "movie", "title": f"Justin Timberlake: Show {i}"} for i in range(8)]
+    series = [{"id": 99, "kind": "series", "title": "Timberlake"}, {"id": 98, "kind": "series", "title": "Timberlake Tales"}]
+    out = _mix(movies, series, "Timberlake")
+    assert out[0]["id"] == 99                                  # exact title first
+    assert [h["kind"] for h in out[:4]] == ["series", "movie", "movie", "series"]
+    assert any(h["id"] == 98 for h in out[:8])                 # series still on the first screen
+
+
+def test_add_another_link_reads_a_base64_code(ctx, libs, mega):
+    import base64
+    from conftest import SHOW_S1, SHOW_S2
+    from linkarr import jobs
+    mega.add(SHOW_S1, "Severance S01", [("Severance S01/Severance.S01E01.mkv", 100)])
+    mega.add(SHOW_S2, "Severance S02", [("Severance S02/Severance.S02E01.mkv", 100)])
+    j = run(jobs.add_link(ctx, SHOW_S1))
+    code = base64.b64encode(SHOW_S2.encode()).decode()
+    j2 = run(jobs.add_link(ctx, code, j["id"]))
+    assert j2["id"] == j["id"]
+    assert ctx.db.one("SELECT count(*) AS n FROM links WHERE job_id = ?", (j["id"],))["n"] == 2
+    with pytest.raises(jobs.JobError, match="Base64 code"):
+        run(jobs.add_link(ctx, "nothing useful here", j["id"]))

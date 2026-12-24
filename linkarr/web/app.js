@@ -59,12 +59,12 @@
     for (let i = ac.length - 1; i >= bc.length; i--) a.removeChild(ac[i]);
   }
 
-  function toast(text) {
+  function toast(text, ms) {
     const t = $("#toast");
     t.textContent = text;
     t.hidden = false;
     clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { t.hidden = true; }, 3800);
+    toast.timer = setTimeout(() => { t.hidden = true; }, ms || 3800);
   }
 
   async function api(method, path, body, isForm) {
@@ -356,8 +356,8 @@
       let d = { layers: [] };
       try { d = await api("POST", "/api/decode", { text }); } catch (e) { /* the plain message below is enough */ }
       toast(d.layers && d.layers.length ? `Decoded ${d.layers.length} time${d.layers.length > 1 ? "s" : ""} but found no MEGA link. Settings → System → Decoder shows what's inside.`
-        : /https?:\/\/\S+/i.test(text) ? "That's a link to a page, and Linkarr doesn't open pages. Copy the post's text with its links and paste that instead."
-        : "No MEGA link in that. Paste a MEGA link or a Base64 code.");
+        : r.page_note ? r.page_note
+        : "No MEGA link in that. Paste a MEGA link or a Base64 code.", r.page_note ? 9000 : 0);
       return;
     }
     const ask = opts && opts.ask;
@@ -982,7 +982,7 @@
       if (j.tmdb_id) html += `<div class="section card stack"><h2>Wrong title?</h2><p class="muted small" style="margin:0">Pick the right one and the folder and files are named after it.</p><form class="row" id="tmdb-form"><input type="search" id="tmdb-q" placeholder="Search TMDB" value="${esc(j.title)}" style="flex:1 1 200px;width:auto"><button class="btn">Search</button></form><div id="tmdb-results"></div></div>`;
     }
     if (["draft", "needs_answer", "queued", "waiting"].includes(j.status)) html += `<div class="section"><h2>Files and the names they'll get</h2>${filesBlock(j, 0)}</div>`;
-    html += `<div class="section"><div class="spread"><h2>Links</h2>${editable ? `<form class="row more-link" id="more-link"><input type="text" id="more-url" placeholder="Add another link to this ${j.kind === "series" ? "show" : "job"}"><button class="btn sm">Add</button></form>` : ""}</div><div class="cards">`;
+    html += `<div class="section"><div class="spread"><h2>Links</h2>${editable ? `<form class="row more-link" id="more-link"><input type="text" id="more-url" placeholder="Add another link or Base64 code to this ${j.kind === "series" ? "show" : "job"}"><button class="btn sm">Add</button></form>` : ""}</div><div class="cards">`;
     for (const l of j.links) {
       const lpct = l.size ? Math.min(100, Math.round((100 * l.bytes_done) / l.size)) : 0;
       const nSel = l.files.filter((f) => f.selected).length;

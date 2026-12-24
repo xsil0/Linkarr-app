@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.2
+
+### Changed
+
+- **A link to a forum post says what to copy.** Pasting (or sending the bot) the address of a forum
+  thread names the site and says it isn't a download link. When one of your captcha sites is on the
+  same site (a forum on `fora.example.eu`, its links on `lnk.example.eu`), it says to copy that link
+  from the post. With no captcha sites set, it points to Settings → Downloads → Captcha sites.
+  Linkarr still never opens the page.
+- The message stays up longer and wraps across the screen on phones.
+
+### Fixed
+
+- **Wrong title? search finds series again.** Movies were listed first and the list shows eight, so a
+  name with many movies (a singer's concert films) pushed every series off it. Movies and series now
+  take turns, and a title that's exactly what you typed comes first.
+- **Add another link to this show reads Base64 codes.** The box only took a plain MEGA link; a code
+  is now decoded like in the paste bar, and a code with several links adds them all to the job.
+
 ## 1.5.1
 
 ### Fixed

@@ -1,6 +1,7 @@
 """TMDB lookups: the real title and year, posters, the Documentary genre, and a show's status
 (returning, ended, canceled, next episode). Needs a free TMDB API key, set in Settings."""
 import logging
+import re
 import time
 
 import httpx
@@ -75,7 +76,9 @@ class Tmdb:
         }
 
     async def search(self, query: str, kind: str | None = None, year: int | None = None) -> list[dict]:
-        out = []
+        """TMDB's matches for a title. With no kind, movies and series are searched both and mixed, so a
+        name with many movies (a singer's concert films) can't push the series you want off the list."""
+        found = {}
         kinds = [kind] if kind in ("movie", "series") else ["movie", "series"]
         for k in kinds:
             path = "/search/movie" if k == "movie" else "/search/tv"
@@ -83,13 +86,16 @@ class Tmdb:
             if year:
                 params["year" if k == "movie" else "first_air_date_year"] = year
             data = await self._get(path, **params)
-            out += [self._item(r, k) for r in data.get("results", [])[:8]]
+            hits = [self._item(r, k) for r in data.get("results", [])[:8]]
             if year and not data.get("results"):
                 params.pop("year", None)
                 params.pop("first_air_date_year", None)
                 data = await self._get(path, **params)
-                out += [self._item(r, k) for r in data.get("results", [])[:8]]
-        return out
+                hits += [self._item(r, k) for r in data.get("results", [])[:8]]
+            found[k] = hits
+        if len(found) == 1:
+            return next(iter(found.values()))
+        return _mix(found["movie"], found["series"], query)
 
     async def details(self, kind: str, tmdb_id: int) -> dict:
         data = await self._get(("/movie/" if kind == "movie" else "/tv/") + str(int(tmdb_id)))
@@ -138,3 +144,17 @@ class Tmdb:
 
     async def close(self):
         await self.client.aclose()
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def _mix(movies: list[dict], series: list[dict], query: str) -> list[dict]:
+    """Movies and series taken in turn (each in TMDB's own order), with titles that are exactly what you
+    typed first. Then 'Timberlake' finds the series Timberlake ahead of eight Justin Timberlake concerts."""
+    out = []
+    for i in range(max(len(movies), len(series))):
+        out += [x for x in (movies[i:i + 1] + series[i:i + 1])]
+    q = _plain(query)
+    return sorted(out, key=lambda h: 0 if q and _plain(h["title"]) == q else 1)

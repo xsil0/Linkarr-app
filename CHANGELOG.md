@@ -11,6 +11,12 @@
   Linkarr still never opens the page.
 - The message stays up longer and wraps across the screen on phones.
 
+### Fixed
+
+- **Wrong title? search finds series again.** Movies were listed first and the list shows eight, so a
+  name with many movies (a singer's concert films) pushed every series off it. Movies and series now
+  take turns, and a title that's exactly what you typed comes first.
+
 ## 1.5.1
 
 ### Fixed

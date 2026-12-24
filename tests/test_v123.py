@@ -133,3 +133,13 @@ def test_page_note_names_the_site_and_the_link_to_copy():
     note = post.page_note(url, ["links.other.org"])
     assert "Captcha sites" not in note and "links.other.org" not in note
     assert post.page_note("no link here", []) == ""
+
+
+def test_search_mixes_series_in_with_many_movies():
+    from linkarr.tmdb import _mix
+    movies = [{"id": i, "kind": "movie", "title": f"Justin Timberlake: Show {i}"} for i in range(8)]
+    series = [{"id": 99, "kind": "series", "title": "Timberlake"}, {"id": 98, "kind": "series", "title": "Timberlake Tales"}]
+    out = _mix(movies, series, "Timberlake")
+    assert out[0]["id"] == 99                                  # exact title first
+    assert [h["kind"] for h in out[:4]] == ["series", "movie", "movie", "series"]
+    assert any(h["id"] == 98 for h in out[:8])                 # series still on the first screen
